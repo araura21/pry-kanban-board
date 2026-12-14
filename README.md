@@ -46,9 +46,22 @@ Copy-Item .env.example .env
 docker compose build
 docker compose run --rm app composer install --no-interaction
 docker compose run --rm app php artisan key:generate --no-interaction
+docker compose run --rm app php artisan jwt:secret --no-interaction
 docker compose run --rm app php artisan migrate --force --no-interaction
+docker compose run --rm app php artisan db:seed --force --no-interaction
 docker compose up -d
 ```
+
+Si ya tenías el proyecto de antes, actualízalo así, una sola vez:
+
+```powershell
+docker compose up -d
+docker compose exec app composer install --no-interaction
+docker compose exec app php artisan jwt:secret --no-interaction
+docker compose exec app php artisan db:seed --force --no-interaction
+```
+
+Cada copia tiene su propio `JWT_SECRET` en `.env`; Git no lo comparte. Las cuentas de demostración son `ana@kanban.test` y `luis@kanban.test`, ambas con la contraseña `secreto123`.
 
 La copia local conserva su `.env` y sus dependencias. Git excluye esos archivos; los demás integrantes los preparan con la secuencia anterior. PostgreSQL conserva los datos en el volumen `kanban_postgres_data`.
 

@@ -1,7 +1,7 @@
 'use strict';
 
 const config = window.tableroConfig;
-const tareas = new Map(config.tareas.map(tarea => [tarea.id, tarea]));
+const tareas = new Map();
 const eliminadas = new Set();
 const ocupadas = new Set();
 const formulario = document.getElementById('crear-tarea');
@@ -203,43 +203,12 @@ document.addEventListener('keydown', evento => {
     if (evento.key === 'Escape') terminarArrastre();
 });
 
-async function pedir(metodo, ruta, datos = {}) {
-    let respuesta;
-    try {
-        respuesta = await fetch(ruta, {
-            method: metodo,
-            headers: {
-                'Accept': 'application/json',
-                'Content-Type': 'application/json',
-                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
-                // Con este ID el servidor no reenvía el evento a esta misma pestaña.
-                ...(window.echoTablero?.socketId() ? { 'X-Socket-ID': window.echoTablero.socketId() } : {}),
-            },
-            body: JSON.stringify(datos),
-        });
-    } catch {
-        throw new Error('No se pudo confirmar el resultado. Recarga el tablero para comprobar si el cambio se guardó.');
-    }
-    if (respuesta.status === 401) {
-        window.location.assign('/login');
-        throw new Error('Tu sesión terminó. Inicia sesión otra vez.');
-    }
-    if (respuesta.status === 419) throw new Error('La sesión caducó. Recarga la página antes de continuar.');
-    if (respuesta.status >= 500) throw new Error('No se pudo confirmar el cambio. Recarga el tablero para comprobar su estado.');
-    const resultado = await respuesta.json();
-    if (!respuesta.ok) {
-        const validacion = resultado.errors ? Object.values(resultado.errors).flat()[0] : null;
-        throw new Error(resultado.error || validacion || 'No se pudo realizar la operación.');
-    }
-    return resultado;
-}
-
 async function operar(tarea, metodo, ruta, datos = {}) {
     if (ocupadas.has(tarea.id)) return;
     ocupadas.add(tarea.id);
     dibujarTablero();
     try {
-        const resultado = await pedir(metodo, ruta, datos);
+        const resultado = await Sesion.pedir(metodo, ruta, datos);
         if (metodo === 'DELETE') quitarTarea(tarea.id);
         else recibirTarea(resultado.tarea);
         if (resultado.aviso) Notificaciones.aviso(resultado.aviso, { accion: recargar });
@@ -268,7 +237,7 @@ formulario.addEventListener('submit', async evento => {
         if (creadaEn.value) {
             datos.creadaEn = creadaEn.value + 'T00:00:00-05:00';
         }
-        const resultado = await pedir('POST', '/tareas', datos);
+        const resultado = await Sesion.pedir('POST', '/tareas', datos);
         titulo.value = '';
         creadaEn.value = '';
         recibirTarea(resultado.tarea);
@@ -283,7 +252,21 @@ formulario.addEventListener('submit', async evento => {
     }
 });
 
-dibujarTablero();
+async function cargarTablero() {
+    try {
+        const resultado = await Sesion.pedir('GET', '/tareas');
+        for (const tarea of resultado.tareas) {
+            // Un evento en vivo pudo llegar antes con datos más nuevos.
+            const actual = tareas.get(tarea.id);
+            if (!eliminadas.has(tarea.id) && (!actual || actual.version < tarea.version)) tareas.set(tarea.id, tarea);
+        }
+        dibujarTablero();
+    } catch (error) {
+        Notificaciones.error(error.message, { accion: recargar });
+    }
+}
+
+cargarTablero();
 const canal = iniciarConexion(() => Notificaciones.aviso('La conexión volvió. Recarga el tablero para recuperar los cambios que pudiste perder.', { accion: recargar }));
 // Estos eventos solo llegan cuando el cambio lo hizo otra persona.
 canal?.listen('TareaCreada', ({ tarea }) => {
