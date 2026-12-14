@@ -30,6 +30,7 @@
         <env name="DB_USERNAME" value="kanban" force="true"/>
         <env name="DB_PASSWORD" value="secret" force="true"/>
         <env name="DB_URL" value=""/>
+        <env name="JWT_SECRET" value="clave-solo-para-pruebas-automaticas-1234567890"/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>

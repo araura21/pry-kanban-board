@@ -3,7 +3,6 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>@yield('titulo', 'Tablero') · Kanban</title>
     <link rel="preload" href="{{ asset('fonts/space-grotesk-regular.ttf') }}" as="font" type="font/ttf" crossorigin>
     <link rel="stylesheet" href="{{ asset('css/kanban.css') }}">
@@ -18,18 +17,15 @@
             </svg>
             Kanban
         </a>
-        @auth
-            <div class="sesion">
-                <span class="avatar" aria-hidden="true">{{ mb_strtoupper(mb_substr(auth()->user()->name, 0, 1)) }}</span>
-                <span class="nombre-usuario">{{ auth()->user()->name }}</span>
-                <form method="post" action="{{ route('logout') }}" id="cerrar-sesion">
-                    @csrf
-                    <button class="boton-texto" type="submit">Cerrar sesión</button>
-                </form>
-            </div>
-        @endauth
+        {{-- Lo completa sesion.js con el usuario que inició sesión. --}}
+        <div class="sesion" id="sesion" hidden>
+            <span class="avatar" aria-hidden="true"></span>
+            <span class="nombre-usuario"></span>
+            <button class="boton-texto" type="button" id="cerrar-sesion">Cerrar sesión</button>
+        </div>
     </header>
     @yield('contenido')
+    <script src="{{ asset('js/sesion.js') }}"></script>
     <script src="{{ asset('js/notificaciones.js') }}"></script>
     @stack('scripts')
 </body>

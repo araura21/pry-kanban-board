@@ -56,7 +56,7 @@ h2 { font-size: 16px; line-height: 1.3; font-weight: 700; }
 .sesion { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .avatar { display: grid; place-items: center; flex-shrink: 0; width: 34px; height: 34px; border: var(--borde); border-radius: 50%; background: var(--fondo); font-weight: 700; }
 .nombre-usuario { max-width: 210px; overflow-wrap: anywhere; font-size: 14px; }
-.sesion form { margin-left: 12px; }
+.sesion button { margin-left: 12px; }
 .boton-texto { border: 0; border-radius: 4px; background: transparent; color: inherit; text-decoration: underline; text-underline-offset: 4px; padding-inline: 4px; }
 .boton-texto:hover { background: #f6ecd9; }
 .boton-principal { border: var(--borde); border-radius: 8px; background: var(--amarillo); box-shadow: var(--sombra); color: var(--tinta); font-weight: 700; }
@@ -126,7 +126,7 @@ h2 { font-size: 16px; line-height: 1.3; font-weight: 700; }
     .cabecera { min-height: 72px; padding: 14px 20px; flex-wrap: wrap; gap: 12px; }
     .marca { font-size: 22px; }
     .sesion { gap: 8px; }
-    .sesion form { margin-left: 4px; }
+    .sesion button { margin-left: 4px; }
     .nombre-usuario { max-width: 120px; font-size: 12px; }
     .avatar { width: 28px; height: 28px; font-size: 12px; }
     .sesion button { font-size: 12px; }

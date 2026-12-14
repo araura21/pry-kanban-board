@@ -47,7 +47,6 @@
 @push('scripts')
 <script>
     window.tableroConfig = {{ Illuminate\Support\Js::from([
-        'tareas' => $tareas,
         'columnas' => $columnas,
         'transiciones' => $transiciones,
         'eliminables' => $eliminables,

@@ -22,8 +22,8 @@ function iniciarConexion(alRecuperar = () => {}) {
         wssPort: config.port,
         forceTLS: window.location.protocol === 'https:',
         enabledTransports: ['ws', 'wss'],
-        authEndpoint: '/broadcasting/auth',
-        auth: { headers: { 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content } },
+        authEndpoint: '/api/broadcasting/auth',
+        auth: { headers: Sesion.cabeceras() },
     });
     window.echoTablero = echo;
 
@@ -49,7 +49,6 @@ function iniciarConexion(alRecuperar = () => {}) {
         })
         .error(() => estado('No se pudo autorizar el acceso. Vuelve a iniciar sesión.', 'error'));
 
-    document.getElementById('cerrar-sesion')?.addEventListener('submit', () => echo.disconnect());
     window.addEventListener('pagehide', () => echo.disconnect());
 
     return canal;

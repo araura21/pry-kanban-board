@@ -2,47 +2,48 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\User;
-use Illuminate\Http\RedirectResponse;
+use App\Exceptions\CredencialesInvalidasException;
+use App\Services\AuthService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
 {
-    public function registrar(Request $request): RedirectResponse
+    public function __construct(private AuthService $servicio) {}
+
+    public function registrar(Request $request): JsonResponse
     {
         $datos = $request->validate([
             'name' => ['required', 'string', 'max:100'],
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
             'password' => ['required', 'string', 'min:6', 'confirmed'],
         ]);
-        Auth::login(User::create($datos));
-        $request->session()->regenerate();
 
-        return redirect()->route('tablero');
+        return response()->json($this->servicio->registrar($datos), 201);
     }
 
-    public function entrar(Request $request): RedirectResponse
+    public function entrar(Request $request): JsonResponse
     {
         $datos = $request->validate([
             'email' => ['required', 'email'],
             'password' => ['required', 'string'],
         ]);
-        if (! Auth::attempt($datos)) {
-            throw ValidationException::withMessages(['email' => 'El correo o la contraseña no son correctos.']);
+        try {
+            return response()->json($this->servicio->entrar($datos['email'], $datos['password']));
+        } catch (CredencialesInvalidasException $error) {
+            return response()->json(['error' => $error->getMessage()], 401);
         }
-        $request->session()->regenerate();
-
-        return redirect()->intended(route('tablero'));
     }
 
-    public function salir(Request $request): RedirectResponse
+    public function yo(): JsonResponse
     {
-        Auth::logout();
-        $request->session()->invalidate();
-        $request->session()->regenerateToken();
+        return response()->json($this->servicio->datosUsuario(auth('api')->user()));
+    }
 
-        return redirect()->route('login');
+    public function salir(): JsonResponse
+    {
+        $this->servicio->salir();
+
+        return response()->json(['mensaje' => 'Sesión cerrada correctamente.']);
     }
 }
