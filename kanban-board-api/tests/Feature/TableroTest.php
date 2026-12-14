@@ -19,50 +19,92 @@ class TableroTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_invitados_no_pueden_ver_el_tablero_ni_modificarlo(): void
+    public function test_sin_token_no_se_pueden_ver_ni_modificar_los_datos(): void
     {
-        $this->get('/')->assertRedirect('/login');
-        $this->get('/sala')->assertRedirect('/login');
-        $this->postJson('/tareas', ['titulo' => 'Prueba'])->assertUnauthorized();
-        $this->patchJson('/tareas/1/mover', ['estado' => 'por_hacer', 'version' => 1])->assertUnauthorized();
-        $this->deleteJson('/tareas/1')->assertUnauthorized();
-        $this->postJson('/broadcasting/auth', ['socket_id' => '1.1', 'channel_name' => 'private-tablero'])->assertUnauthorized();
+        $this->getJson('/api/me')->assertUnauthorized();
+        $this->getJson('/api/tareas')->assertUnauthorized();
+        $this->postJson('/api/tareas', ['titulo' => 'Prueba'])->assertUnauthorized();
+        $this->patchJson('/api/tareas/1/mover', ['estado' => 'por_hacer', 'version' => 1])->assertUnauthorized();
+        $this->deleteJson('/api/tareas/1')->assertUnauthorized();
+        $this->postJson('/api/logout')->assertUnauthorized();
+        $this->postJson('/api/broadcasting/auth', ['socket_id' => '1.1', 'channel_name' => 'private-tablero'])->assertUnauthorized();
         $this->assertDatabaseCount('tareas', 0);
     }
 
-    public function test_registro_autentica_y_guarda_un_hash(): void
+    public function test_un_token_alterado_o_vencido_se_rechaza(): void
     {
-        $this->post('/registro', [
+        $token = auth('api')->login(User::factory()->create());
+        [$cabecera, $contenido, $firma] = explode('.', $token);
+        $this->conToken($cabecera.'.'.$contenido.'.'.strrev($firma))->getJson('/api/me')->assertUnauthorized();
+        $this->conToken($token)->getJson('/api/me')->assertOk();
+        $this->travel(config('jwt.ttl') + 1)->minutes();
+        $this->conToken($token)->getJson('/api/me')->assertUnauthorized();
+    }
+
+    public function test_el_autor_sale_del_token_y_no_de_la_peticion(): void
+    {
+        $autor = User::factory()->create();
+        $otro = User::factory()->create();
+        $this->conToken(auth('api')->login($autor))->postJson('/api/tareas', [
+            'titulo' => 'Autoría', 'user_id' => $otro->id, 'usuario' => $otro->id,
+        ])->assertCreated()->assertJsonPath('tarea.creador', $autor->name);
+        $this->assertDatabaseHas('tareas', ['titulo' => 'Autoría', 'user_id' => $autor->id]);
+    }
+
+    public function test_las_paginas_cargan_sin_incluir_tareas(): void
+    {
+        Tarea::factory()->create(['titulo' => 'Dato reservado']);
+        foreach (['/login', '/registro', '/sala'] as $pagina) {
+            $this->get($pagina)->assertOk();
+        }
+        $this->get('/')->assertOk()->assertSee('Tablero del equipo')
+            ->assertViewHas('columnas', TareaService::COLUMNAS)->assertDontSee('Dato reservado');
+    }
+
+    public function test_registro_entrega_un_token_y_guarda_un_hash(): void
+    {
+        $respuesta = $this->postJson('/api/registro', [
             'name' => 'Ariel', 'email' => 'ariel@example.test',
             'password' => 'clave123', 'password_confirmation' => 'clave123',
-        ])->assertRedirect('/');
+        ])->assertCreated()->assertJsonPath('usuario.name', 'Ariel')->assertJsonMissingPath('usuario.password');
         $usuario = User::first();
-        $this->assertAuthenticatedAs($usuario);
         $this->assertNotSame('clave123', $usuario->password);
         $this->assertTrue(Hash::check('clave123', $usuario->password));
+        $this->conToken($respuesta->json('access_token'))->getJson('/api/me')->assertOk()->assertJsonPath('id', $usuario->id);
     }
 
     public function test_registro_rechaza_correo_duplicado_y_contrasenas_distintas(): void
     {
         $usuario = User::factory()->create();
-        $this->postJson('/registro', [
+        $this->postJson('/api/registro', [
             'name' => 'Otro', 'email' => $usuario->email,
             'password' => 'clave123', 'password_confirmation' => 'otra123',
         ])->assertUnprocessable()->assertJsonValidationErrors(['email', 'password']);
         $this->assertDatabaseCount('users', 1);
     }
 
-    public function test_login_valida_la_clave_y_logout_cierra_la_sesion(): void
+    public function test_login_rechaza_claves_incorrectas_y_logout_invalida_el_token(): void
     {
         $usuario = User::factory()->create(['password' => 'clave123']);
-        $this->postJson('/login', ['email' => $usuario->email, 'password' => 'incorrecta'])
-            ->assertUnprocessable()->assertJsonValidationErrors('email');
-        $this->assertGuest();
-        $this->post('/login', ['email' => $usuario->email, 'password' => 'clave123'])->assertRedirect('/');
-        $this->assertAuthenticatedAs($usuario);
-        $this->post('/logout')->assertRedirect('/login');
-        $this->assertGuest();
-        $this->postJson('/tareas', ['titulo' => 'Prueba'])->assertUnauthorized();
+        foreach ([[$usuario->email, 'incorrecta'], ['nadie@example.test', 'clave123']] as [$correo, $clave]) {
+            $this->postJson('/api/login', ['email' => $correo, 'password' => $clave])
+                ->assertUnauthorized()->assertExactJson(['error' => 'El correo o la contraseña no son correctos.']);
+        }
+        $token = $this->postJson('/api/login', ['email' => $usuario->email, 'password' => 'clave123'])
+            ->assertOk()->assertJsonPath('token_type', 'bearer')
+            ->assertJsonPath('expires_in', config('jwt.ttl') * 60)
+            ->assertJsonPath('usuario.id', $usuario->id)->json('access_token');
+        $this->conToken($token)->getJson('/api/me')->assertOk()->assertJsonPath('id', $usuario->id);
+        $this->conToken($token)->postJson('/api/logout')->assertOk();
+        $this->conToken($token)->getJson('/api/me')->assertUnauthorized();
+    }
+
+    public function test_seeder_crea_las_cuentas_de_demostracion_sin_duplicarlas(): void
+    {
+        $this->seed();
+        $this->seed();
+        $this->assertDatabaseCount('users', 2);
+        $this->postJson('/api/login', ['email' => 'ana@kanban.test', 'password' => 'secreto123'])->assertOk();
     }
 
     public function test_tablero_comparte_las_tarjetas_y_las_ordena_por_creacion_e_id(): void
@@ -72,24 +114,18 @@ class TableroTest extends TestCase
         $fecha = now()->subDay();
         $primera = Tarea::factory()->create(['user_id' => $autor->id, 'created_at' => $fecha]);
         $segunda = Tarea::factory()->create(['user_id' => $autor->id, 'created_at' => $fecha]);
-        $this->actingAs($lector)->get('/')->assertOk()
-            ->assertSee('Tablero del equipo')
-            ->assertViewHas('columnas', TareaService::COLUMNAS)
-            ->assertViewHas('tareas', function ($tareas) use ($primera, $segunda) {
-                $this->assertSame([$primera->id, $segunda->id], $tareas->pluck('id')->all());
-                $this->assertSame(['id', 'titulo', 'estado', 'version', 'creador', 'movidaPor', 'creadaEn', 'comprometidaEn', 'actualizadaEn'], array_keys($tareas[0]));
-                $this->assertIsInt($tareas[0]['version']);
-                $this->assertNull($tareas[0]['movidaPor']);
-
-                return true;
-            });
+        $tareas = $this->actingAs($lector, 'api')->getJson('/api/tareas')->assertOk()->json('tareas');
+        $this->assertSame([$primera->id, $segunda->id], array_column($tareas, 'id'));
+        $this->assertSame(['id', 'titulo', 'estado', 'version', 'creador', 'movidaPor', 'creadaEn', 'comprometidaEn', 'actualizadaEn'], array_keys($tareas[0]));
+        $this->assertIsInt($tareas[0]['version']);
+        $this->assertNull($tareas[0]['movidaPor']);
     }
 
     public function test_crear_recorta_el_titulo_y_emite_solo_datos_del_tablero(): void
     {
         Event::fake([TareaCreada::class]);
         $usuario = User::factory()->create();
-        $respuesta = $this->actingAs($usuario)->postJson('/tareas', ['titulo' => '  Preparar clase  '])
+        $respuesta = $this->actingAs($usuario, 'api')->postJson('/api/tareas', ['titulo' => '  Preparar clase  '])
             ->assertCreated()->assertJsonPath('tarea.titulo', 'Preparar clase')
             ->assertJsonPath('tarea.estado', 'creado')->assertJsonPath('tarea.version', 1)
             ->assertJsonPath('tarea.creador', $usuario->name)->assertJsonPath('aviso', null);
@@ -109,7 +145,7 @@ class TableroTest extends TestCase
         $this->travelTo(Carbon::parse('2026-11-23T15:00:00Z'));
         $usuario = User::factory()->create();
 
-        $respuesta = $this->actingAs($usuario)->postJson('/tareas', [
+        $respuesta = $this->actingAs($usuario, 'api')->postJson('/api/tareas', [
             'titulo' => 'Con fecha manual',
             'creadaEn' => '2026-11-01T09:30:00-05:00',
         ])->assertCreated()
@@ -140,10 +176,10 @@ class TableroTest extends TestCase
     {
         Event::fake([TareaCreada::class]);
         $this->travelTo(Carbon::parse('2026-11-23T15:00:00Z'));
-        $this->actingAs(User::factory()->create());
+        $this->actingAs(User::factory()->create(), 'api');
 
         foreach ([[], ['creadaEn' => null], ['creadaEn' => '']] as $datos) {
-            $respuesta = $this->postJson('/tareas', ['titulo' => 'Fecha actual', ...$datos])
+            $respuesta = $this->postJson('/api/tareas', ['titulo' => 'Fecha actual', ...$datos])
                 ->assertCreated()->assertJsonPath('tarea.creadaEn', '2026-11-23T15:00:00.000000Z');
             $this->assertDatabaseHas('tareas', ['id' => $respuesta->json('tarea.id'), 'created_at' => '2026-11-23 15:00:00']);
         }
@@ -153,10 +189,10 @@ class TableroTest extends TestCase
     public function test_crear_rechaza_fechas_invalidas_con_422_sin_guardar_ni_difundir(): void
     {
         Event::fake([TareaCreada::class]);
-        $this->actingAs(User::factory()->create());
+        $this->actingAs(User::factory()->create(), 'api');
 
         foreach (['no-es-fecha', '2026-02-30', 'tomorrow', ['2026-11-01'], 123] as $fecha) {
-            $this->postJson('/tareas', ['titulo' => 'Fecha inválida', 'creadaEn' => $fecha])
+            $this->postJson('/api/tareas', ['titulo' => 'Fecha inválida', 'creadaEn' => $fecha])
                 ->assertUnprocessable()->assertJsonValidationErrors('creadaEn');
         }
         $this->assertDatabaseCount('tareas', 0);
@@ -168,7 +204,7 @@ class TableroTest extends TestCase
         Event::fake([TareaMovida::class]);
         $tarea = Tarea::factory()->create(['created_at' => '2026-11-01 09:30:00']);
 
-        $this->actingAs(User::factory()->create())->patchJson('/tareas/'.$tarea->id.'/mover', [
+        $this->actingAs(User::factory()->create(), 'api')->patchJson('/api/tareas/'.$tarea->id.'/mover', [
             'estado' => 'por_hacer', 'version' => 1,
         ])->assertOk()->assertJsonPath('tarea.creadaEn', '2026-11-01T09:30:00.000000Z');
 
@@ -178,12 +214,12 @@ class TableroTest extends TestCase
 
     public function test_titulos_vacios_y_mayores_de_cien_se_rechazan(): void
     {
-        $this->actingAs(User::factory()->create());
+        $this->actingAs(User::factory()->create(), 'api');
         foreach (['', '   ', str_repeat('a', 101)] as $titulo) {
-            $this->postJson('/tareas', ['titulo' => $titulo])->assertUnprocessable();
+            $this->postJson('/api/tareas', ['titulo' => $titulo])->assertUnprocessable();
         }
         $this->assertDatabaseCount('tareas', 0);
-        $this->postJson('/tareas', ['titulo' => str_repeat('á', 100)])->assertCreated();
+        $this->postJson('/api/tareas', ['titulo' => str_repeat('á', 100)])->assertCreated();
     }
 
     public function test_mover_registra_compromiso_version_y_autor_y_emite_evento(): void
@@ -191,7 +227,7 @@ class TableroTest extends TestCase
         Event::fake([TareaMovida::class]);
         $tarea = Tarea::factory()->create();
         $actor = User::factory()->create();
-        $respuesta = $this->actingAs($actor)->patchJson('/tareas/'.$tarea->id.'/mover', ['estado' => 'por_hacer', 'version' => 1]);
+        $respuesta = $this->actingAs($actor, 'api')->patchJson('/api/tareas/'.$tarea->id.'/mover', ['estado' => 'por_hacer', 'version' => 1]);
         $respuesta
             ->assertOk()->assertJsonPath('tarea.estado', 'por_hacer')
             ->assertJsonPath('tarea.version', 2)->assertJsonPath('tarea.movidaPor', $actor->name);
@@ -207,8 +243,8 @@ class TableroTest extends TestCase
     {
         $tarea = Tarea::factory()->create();
         $actor = User::factory()->create();
-        $this->actingAs($actor);
-        $ruta = '/tareas/'.$tarea->id.'/mover';
+        $this->actingAs($actor, 'api');
+        $ruta = '/api/tareas/'.$tarea->id.'/mover';
         $this->patchJson($ruta, ['estado' => 'por_hacer', 'version' => 1])->assertOk();
         $antes = $tarea->fresh()->getAttributes();
         $this->patchJson($ruta, ['estado' => 'por_hacer', 'version' => 1])
@@ -220,9 +256,9 @@ class TableroTest extends TestCase
     {
         Event::fake([TareaMovida::class]);
         $tarea = Tarea::factory()->create();
-        $this->actingAs(User::factory()->create());
+        $this->actingAs(User::factory()->create(), 'api');
         foreach (['creado', 'en_progreso', 'suspendido', 'hecho', 'inventado'] as $destino) {
-            $this->patchJson('/tareas/'.$tarea->id.'/mover', ['estado' => $destino, 'version' => 1])->assertUnprocessable();
+            $this->patchJson('/api/tareas/'.$tarea->id.'/mover', ['estado' => $destino, 'version' => 1])->assertUnprocessable();
         }
         $this->assertSame('creado', $tarea->fresh()->estado);
         $this->assertSame(1, $tarea->fresh()->version);
@@ -233,9 +269,9 @@ class TableroTest extends TestCase
     public function test_http_exige_una_version_entera_positiva(): void
     {
         $tarea = Tarea::factory()->create();
-        $this->actingAs(User::factory()->create());
+        $this->actingAs(User::factory()->create(), 'api');
         foreach ([null, 0, -1, 1.5, 'abc'] as $version) {
-            $this->patchJson('/tareas/'.$tarea->id.'/mover', ['estado' => 'por_hacer', 'version' => $version])
+            $this->patchJson('/api/tareas/'.$tarea->id.'/mover', ['estado' => 'por_hacer', 'version' => $version])
                 ->assertUnprocessable()->assertJsonValidationErrors('version');
         }
         $this->assertSame(1, $tarea->fresh()->version);
@@ -245,7 +281,7 @@ class TableroTest extends TestCase
     {
         $tarea = Tarea::factory()->create(['estado' => 'por_hacer', 'version' => 2, 'comprometida_en' => now()]);
         $antes = $tarea->fresh()->getAttributes();
-        $this->actingAs(User::factory()->create())->patchJson('/tareas/'.$tarea->id.'/mover', ['estado' => 'creado', 'version' => 2])->assertUnprocessable();
+        $this->actingAs(User::factory()->create(), 'api')->patchJson('/api/tareas/'.$tarea->id.'/mover', ['estado' => 'creado', 'version' => 2])->assertUnprocessable();
         $this->assertSame($antes, $tarea->fresh()->getAttributes());
     }
 
@@ -253,10 +289,10 @@ class TableroTest extends TestCase
     {
         Event::fake([TareaEliminada::class]);
         $usuario = User::factory()->create();
-        $this->actingAs($usuario);
+        $this->actingAs($usuario, 'api');
         foreach (['creado', 'por_hacer'] as $estado) {
             $tarea = Tarea::factory()->create(['estado' => $estado]);
-            $this->deleteJson('/tareas/'.$tarea->id)->assertOk()->assertJsonPath('tareaId', $tarea->id);
+            $this->deleteJson('/api/tareas/'.$tarea->id)->assertOk()->assertJsonPath('tareaId', $tarea->id);
             $this->assertDatabaseMissing('tareas', ['id' => $tarea->id]);
         }
         Event::assertDispatchedTimes(TareaEliminada::class, 2);
@@ -266,10 +302,10 @@ class TableroTest extends TestCase
     public function test_servidor_impide_borrar_trabajo_iniciado_aunque_se_force_la_peticion(): void
     {
         Event::fake([TareaEliminada::class]);
-        $this->actingAs(User::factory()->create());
+        $this->actingAs(User::factory()->create(), 'api');
         foreach (['en_progreso', 'suspendido', 'hecho'] as $estado) {
             $tarea = Tarea::factory()->create(['estado' => $estado]);
-            $this->deleteJson('/tareas/'.$tarea->id)->assertUnprocessable();
+            $this->deleteJson('/api/tareas/'.$tarea->id)->assertUnprocessable();
             $this->assertDatabaseHas('tareas', ['id' => $tarea->id, 'estado' => $estado]);
         }
         Event::assertNotDispatched(TareaEliminada::class);
@@ -277,19 +313,19 @@ class TableroTest extends TestCase
 
     public function test_tarjetas_que_ya_no_existen_devuelven_un_rechazo_claro(): void
     {
-        $this->actingAs(User::factory()->create());
-        $this->deleteJson('/tareas/999999')->assertUnprocessable();
-        $this->patchJson('/tareas/999999/mover', ['estado' => 'por_hacer', 'version' => 1])->assertUnprocessable();
+        $this->actingAs(User::factory()->create(), 'api');
+        $this->deleteJson('/api/tareas/999999')->assertUnprocessable();
+        $this->patchJson('/api/tareas/999999/mover', ['estado' => 'por_hacer', 'version' => 1])->assertUnprocessable();
     }
 
     public function test_canal_privado_solo_autoriza_tablero_a_usuarios_autenticados(): void
     {
         config(['broadcasting.default' => 'reverb']);
-        Broadcast::channel('tablero', fn (User $user): bool => true);
-        $this->actingAs(User::factory()->create());
-        $this->postJson('/broadcasting/auth', ['socket_id' => '123.456', 'channel_name' => 'private-tablero'])
+        Broadcast::channel('tablero', fn (User $user): bool => true, ['guards' => ['api']]);
+        $this->actingAs(User::factory()->create(), 'api');
+        $this->postJson('/api/broadcasting/auth', ['socket_id' => '123.456', 'channel_name' => 'private-tablero'])
             ->assertOk()->assertJsonStructure(['auth']);
-        $this->postJson('/broadcasting/auth', ['socket_id' => '123.456', 'channel_name' => 'private-otro'])->assertForbidden();
+        $this->postJson('/api/broadcasting/auth', ['socket_id' => '123.456', 'channel_name' => 'private-otro'])->assertForbidden();
     }
 
     public function test_fallo_de_difusion_al_crear_devuelve_exito_con_aviso_y_conserva_la_tarjeta(): void
@@ -297,7 +333,7 @@ class TableroTest extends TestCase
         Event::listen(TareaCreada::class, function () {
             throw new \RuntimeException('Fallo de difusión simulado');
         });
-        $respuesta = $this->actingAs(User::factory()->create())->postJson('/tareas', ['titulo' => 'Guardada'])
+        $respuesta = $this->actingAs(User::factory()->create(), 'api')->postJson('/api/tareas', ['titulo' => 'Guardada'])
             ->assertCreated()->assertJsonPath('tarea.titulo', 'Guardada');
         $this->assertStringContainsString('quedó guardado', $respuesta->json('aviso'));
         $this->assertDatabaseHas('tareas', ['titulo' => 'Guardada']);
@@ -312,11 +348,11 @@ class TableroTest extends TestCase
             throw new \RuntimeException('Fallo simulado');
         });
         $tarea = Tarea::factory()->create();
-        $this->actingAs(User::factory()->create());
-        $movida = $this->patchJson('/tareas/'.$tarea->id.'/mover', ['estado' => 'por_hacer', 'version' => 1])->assertOk();
+        $this->actingAs(User::factory()->create(), 'api');
+        $movida = $this->patchJson('/api/tareas/'.$tarea->id.'/mover', ['estado' => 'por_hacer', 'version' => 1])->assertOk();
         $this->assertNotNull($movida->json('aviso'));
         $this->assertSame('por_hacer', $tarea->fresh()->estado);
-        $borrada = $this->deleteJson('/tareas/'.$tarea->id)->assertOk();
+        $borrada = $this->deleteJson('/api/tareas/'.$tarea->id)->assertOk();
         $this->assertNotNull($borrada->json('aviso'));
         $this->assertDatabaseMissing('tareas', ['id' => $tarea->id]);
     }
@@ -352,9 +388,20 @@ class TableroTest extends TestCase
     public function test_el_evento_excluye_el_socket_de_quien_hizo_el_cambio(): void
     {
         Event::fake([TareaCreada::class]);
-        $this->actingAs(User::factory()->create())
-            ->postJson('/tareas', ['titulo' => 'Solo para los demás'], ['X-Socket-ID' => '123.456'])
+        $this->actingAs(User::factory()->create(), 'api')
+            ->postJson('/api/tareas', ['titulo' => 'Solo para los demás'], ['X-Socket-ID' => '123.456'])
             ->assertCreated();
         Event::assertDispatched(TareaCreada::class, fn ($evento) => $evento->socket === '123.456');
+    }
+
+    /**
+     * Envía el token como lo hace el navegador, sin recordar al usuario de la petición anterior.
+     */
+    private function conToken(string $token): static
+    {
+        app('tymon.jwt')->unsetToken();
+        app('auth')->forgetGuards();
+
+        return $this->withToken($token);
     }
 }

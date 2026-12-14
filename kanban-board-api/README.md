@@ -4,7 +4,7 @@ Proyecto académico con Laravel 13, PHP 8.4, PostgreSQL 17 y Laravel Reverb. Las
 
 ## Qué funciona
 
-- Registro, inicio y cierre de sesión.
+- Registro, inicio y cierre de sesión con JWT; las rutas de datos exigen el token.
 - Un tablero compartido con cinco columnas.
 - Crear tarjetas con un título de hasta 100 caracteres.
 - Eliminar tarjetas de Creado o Por hacer.
@@ -25,7 +25,7 @@ docker compose up -d
 
 Abre **http://localhost:8000**, pulsa **Crear una cuenta** y regístrate. Para comprobar el tiempo real, abre una ventana de incógnito y registra otra cuenta. Ambas comparten las tarjetas.
 
-Una instalación nueva comienza sin usuarios ni tarjetas. La copia local reorganizada conserva su configuración, sesiones y base de datos existentes.
+Una instalación nueva comienza sin tarjetas y con dos cuentas de demostración.
 
 ## Preparar otra copia
 
@@ -36,9 +36,22 @@ Copy-Item .env.example .env
 docker compose build
 docker compose run --rm app composer install --no-interaction
 docker compose run --rm app php artisan key:generate --no-interaction
+docker compose run --rm app php artisan jwt:secret --no-interaction
 docker compose run --rm app php artisan migrate --force --no-interaction
+docker compose run --rm app php artisan db:seed --force --no-interaction
 docker compose up -d
 ```
+
+Si ya tenías el proyecto de antes, actualízalo así, una sola vez:
+
+```powershell
+docker compose up -d
+docker compose exec app composer install --no-interaction
+docker compose exec app php artisan jwt:secret --no-interaction
+docker compose exec app php artisan db:seed --force --no-interaction
+```
+
+Cada copia tiene su propio `JWT_SECRET` en `.env`; Git no lo comparte. Las cuentas de demostración son `ana@kanban.test` y `luis@kanban.test`, ambas con la contraseña `secreto123`.
 
 No necesitas PHP, Composer o Node instalados en Windows para ejecutar la aplicación. Echo y Pusher se cargan desde CDN, igual que en la guía de clase; el navegador necesita acceso a Internet para descargarlos.
 
@@ -75,19 +88,22 @@ docker compose exec db psql -U kanban -d postgres -c "CREATE DATABASE kanban_tes
 docker compose exec app php artisan test --compact tests/Feature/TableroTest.php
 ```
 
-Resultado verificado: **20 pruebas, 137 comprobaciones**. Además se comprobaron dos sesiones HTTP/WebSocket reales, CSRF, conflicto simultáneo de versión, persistencia y caída/recuperación de Reverb. Esto no sustituye las pruebas de carga o compatibilidad pendientes de la ERS.
+Resultado verificado: **30 pruebas, 190 comprobaciones**. Además se comprobaron dos usuarios reales en el navegador con JWT y, en la entrega anterior, conflicto simultáneo de versión, persistencia y caída/recuperación de Reverb. Esto no sustituye las pruebas de carga o compatibilidad pendientes de la ERS.
 
 ## Archivos para estudiar
 
 | Archivo | Para qué sirve |
 |---|---|
 | `app/Services/TareaService.php` | Reglas y persistencia; emite eventos después de guardar |
+| `app/Services/AuthService.php` | Registro, inicio y cierre de sesión con JWT |
 | `app/Http/Controllers/*` | Reciben peticiones y preparan respuestas |
 | `app/Models/Tarea.php` | Relaciones y datos públicos de cada tarjeta |
 | `app/Events/*` | Mensajes privados enviados por Reverb |
-| `routes/web.php`, `routes/channels.php` | Acceso por sesión y autorización del canal |
+| `routes/api.php`, `routes/channels.php` | Rutas protegidas con JWT y autorización del canal |
+| `routes/web.php` | Páginas, sin datos |
 | `routes/console.php` | Comando de movimiento |
 | `../kanban-board-app/resources/views/*` | Páginas Blade |
+| `../kanban-board-app/public/js/sesion.js` | Guarda el token y lo envía en cada petición |
 | `../kanban-board-app/public/js/tablero.js` | Acciones HTTP y actualización de tarjetas |
 | `../kanban-board-app/public/js/conexion.js` | Conexión privada y estado de la conexión |
 | `../kanban-board-app/public/css/kanban.css` | Presentación |

@@ -11,6 +11,6 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
-        // El tablero comienza vacío. Los integrantes se registran desde /registro.
+        $this->call(UserSeeder::class);
     }
 }

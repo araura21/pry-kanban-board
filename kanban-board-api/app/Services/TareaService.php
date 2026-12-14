@@ -28,6 +28,14 @@ class TareaService
 
     public const ELIMINABLES = ['creado', 'por_hacer'];
 
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function listar(): array
+    {
+        return Tarea::with(['creador', 'movidaPor'])->orderBy('created_at')->orderBy('id')->get()->map->datosTablero()->all();
+    }
+
     public function crear(int $usuarioId, string $titulo, ?string $creadaEn = null): array
     {
         $titulo = trim($titulo);
