@@ -31,7 +31,7 @@ class AuthController extends Controller
         try {
             return response()->json($this->servicio->entrar($datos['email'], $datos['password']));
         } catch (CredencialesInvalidasException $error) {
-            return response()->json(['error' => $error->getMessage()], 401);
+            return response()->json(['error' => $error->getMessage()], $error->codigoHttp());
         }
     }
 

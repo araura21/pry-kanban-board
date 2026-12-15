@@ -5,7 +5,13 @@ namespace App\Services;
 use App\Events\TareaCreada;
 use App\Events\TareaEliminada;
 use App\Events\TareaMovida;
-use App\Exceptions\ReglaTableroException;
+use App\Exceptions\ColumnaInexistenteException;
+use App\Exceptions\TareaNoEliminableException;
+use App\Exceptions\TareaNoEncontradaException;
+use App\Exceptions\TituloInvalidoException;
+use App\Exceptions\TransicionNoPermitidaException;
+use App\Exceptions\UsuarioNoEncontradoException;
+use App\Exceptions\VersionDesactualizadaException;
 use App\Models\Tarea;
 use App\Models\User;
 use Illuminate\Support\Carbon;
@@ -40,7 +46,7 @@ class TareaService
     {
         $titulo = trim($titulo);
         if ($titulo === '' || mb_strlen($titulo) > 100) {
-            throw new ReglaTableroException('Escribe un título de entre 1 y 100 caracteres.');
+            throw new TituloInvalidoException;
         }
         $this->exigirUsuario($usuarioId);
         Validator::make(['creadaEn' => $creadaEn], ['creadaEn' => ['nullable', 'date']])->validate();
@@ -60,10 +66,10 @@ class TareaService
         DB::transaction(function () use ($tareaId) {
             $tarea = Tarea::lockForUpdate()->find($tareaId);
             if (! $tarea) {
-                throw new ReglaTableroException('La tarea ya no existe. Recarga el tablero.');
+                throw new TareaNoEncontradaException;
             }
             if (! in_array($tarea->estado, self::ELIMINABLES, true)) {
-                throw new ReglaTableroException('Solo puedes eliminar tareas de Creado o Por hacer.');
+                throw new TareaNoEliminableException;
             }
             $tarea->delete();
         });
@@ -74,16 +80,16 @@ class TareaService
     public function mover(int $tareaId, string $estado, int $usuarioId, ?int $version = null): array
     {
         if (! array_key_exists($estado, self::COLUMNAS)) {
-            throw new ReglaTableroException('La columna indicada no existe.');
+            throw new ColumnaInexistenteException;
         }
         $this->exigirUsuario($usuarioId);
         $tarea = DB::transaction(function () use ($tareaId, $estado, $usuarioId, $version) {
             $tarea = Tarea::lockForUpdate()->find($tareaId);
             if (! $tarea) {
-                throw new ReglaTableroException('La tarea ya no existe. Recarga el tablero.');
+                throw new TareaNoEncontradaException;
             }
             if ($version !== null && $tarea->version !== $version) {
-                throw new ReglaTableroException('La tarea cambió mientras la movías. Recarga el tablero.');
+                throw new VersionDesactualizadaException;
             }
             $this->exigirTransicion($tarea->estado, $estado);
             $tarea->estado = $estado;
@@ -102,14 +108,14 @@ class TareaService
     private function exigirTransicion(string $origen, string $destino): void
     {
         if (! in_array($destino, self::TRANSICIONES[$origen] ?? [], true)) {
-            throw new ReglaTableroException('Ese movimiento no está permitido. En esta entrega solo puedes pasar de Creado a Por hacer.');
+            throw new TransicionNoPermitidaException;
         }
     }
 
     private function exigirUsuario(int $usuarioId): void
     {
         if (! User::whereKey($usuarioId)->exists()) {
-            throw new ReglaTableroException('El usuario indicado no existe.');
+            throw new UsuarioNoEncontradoException;
         }
     }
 
