@@ -6,6 +6,6 @@ class TransicionNoPermitidaException extends ReglaTableroException
 {
     public function __construct()
     {
-        parent::__construct('Ese movimiento no está permitido. En esta entrega solo puedes pasar de Creado a Por hacer.');
+        parent::__construct('Ese movimiento no está permitido según las reglas del flujo Kanban.');
     }
 }

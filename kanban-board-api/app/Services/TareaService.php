@@ -2,10 +2,14 @@
 
 namespace App\Services;
 
+use App\Events\TareaActualizada;
 use App\Events\TareaCreada;
 use App\Events\TareaEliminada;
 use App\Events\TareaMovida;
+use App\Exceptions\ClaseServicioInvalidaException;
 use App\Exceptions\ColumnaInexistenteException;
+use App\Exceptions\LimiteWipAlcanzadoException;
+use App\Exceptions\MotivoBloqueoRequeridoException;
 use App\Exceptions\TareaNoEliminableException;
 use App\Exceptions\TareaNoEncontradaException;
 use App\Exceptions\TituloInvalidoException;
@@ -31,19 +35,54 @@ class TareaService
         'hecho' => 'Hecho',
     ];
 
-    public const TRANSICIONES = ['creado' => ['por_hacer']];
+    public const TRANSICIONES = [
+        'creado' => ['por_hacer'],
+        'por_hacer' => ['en_progreso'],
+        'en_progreso' => ['suspendido', 'hecho'],
+        'suspendido' => ['en_progreso'],
+        'hecho' => [],
+    ];
+
+    public const CLASES_SERVICIO = [
+        'estandar' => 'Estándar',
+        'urgente' => 'Urgente',
+        'fecha_fija' => 'Fecha fija',
+    ];
 
     public const ELIMINABLES = ['creado', 'por_hacer'];
+
+    public const BLOQUEO_WIP = 42001;
 
     /**
      * @return list<array<string, mixed>>
      */
     public function listar(): array
     {
-        return Tarea::with(['creador', 'movidaPor'])->orderBy('created_at')->orderBy('id')->get()->map->datosTablero()->all();
+        return Tarea::with(['creador', 'movidaPor'])
+            ->where('archivada', false)
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->get()
+            ->map->datosTablero()
+            ->all();
     }
 
-    public function crear(int $usuarioId, string $titulo, ?string $creadaEn = null): array
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function listarPorUsuario(int $usuarioId): array
+    {
+        return Tarea::with(['creador', 'movidaPor'])
+            ->where('archivada', false)
+            ->where('user_id', $usuarioId)
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->get()
+            ->map->datosTablero()
+            ->all();
+    }
+
+    public function crear(int $usuarioId, string $titulo, ?string $creadaEn = null, string $claseServicio = 'estandar'): array
     {
         $titulo = trim($titulo);
         if ($titulo === '' || mb_strlen($titulo) > 100) {
@@ -54,9 +93,22 @@ class TareaService
 
             throw new TituloInvalidoException;
         }
+        if (! array_key_exists($claseServicio, self::CLASES_SERVICIO)) {
+            Log::channel('tablero')->warning('Creación rechazada', [
+                'usuario' => $usuarioId,
+                'clase_servicio' => $claseServicio,
+                'motivo' => 'Clase de servicio inválida',
+            ]);
+
+            throw new ClaseServicioInvalidaException;
+        }
         $this->exigirUsuario($usuarioId);
         Validator::make(['creadaEn' => $creadaEn], ['creadaEn' => ['nullable', 'date']])->validate();
-        $tarea = new Tarea(['user_id' => $usuarioId, 'titulo' => $titulo]);
+        $tarea = new Tarea([
+            'user_id' => $usuarioId,
+            'titulo' => $titulo,
+            'clase_servicio' => $claseServicio,
+        ]);
         if ($creadaEn !== null) {
             $tarea->created_at = Carbon::parse($creadaEn)->utc();
         }
@@ -65,10 +117,67 @@ class TareaService
             'tarea' => $tarea->id,
             'usuario' => $usuarioId,
             'estado_nuevo' => $tarea->estado,
+            'clase_servicio' => $tarea->clase_servicio,
         ]);
         $datos = $tarea->load(['creador', 'movidaPor'])->datosTablero();
 
         return ['tarea' => $datos, 'aviso' => $this->difundir(new TareaCreada($datos))];
+    }
+
+    public function editar(int $tareaId, string $titulo, int $usuarioId, int $version): array
+    {
+        $titulo = trim($titulo);
+        if ($titulo === '' || mb_strlen($titulo) > 100) {
+            Log::channel('tablero')->warning('Edición rechazada', [
+                'tarea' => $tareaId,
+                'usuario' => $usuarioId,
+                'motivo' => 'Título inválido',
+            ]);
+
+            throw new TituloInvalidoException;
+        }
+        $this->exigirUsuario($usuarioId);
+        $nombreEditor = (string) User::whereKey($usuarioId)->value('name');
+
+        $tarea = DB::transaction(function () use ($tareaId, $titulo, $usuarioId, $version) {
+            $tarea = Tarea::lockForUpdate()->find($tareaId);
+            if (! $tarea || $tarea->archivada) {
+                Log::channel('tablero')->warning('Edición rechazada', [
+                    'tarea' => $tareaId,
+                    'usuario' => $usuarioId,
+                    'motivo' => 'Tarea no encontrada',
+                ]);
+
+                throw new TareaNoEncontradaException;
+            }
+            if ($tarea->version !== $version) {
+                Log::channel('tablero')->warning('Edición rechazada', [
+                    'tarea' => $tarea->id,
+                    'usuario' => $usuarioId,
+                    'version_enviada' => $version,
+                    'version_actual' => $tarea->version,
+                    'motivo' => 'Versión desactualizada',
+                ]);
+
+                throw new VersionDesactualizadaException;
+            }
+
+            $tarea->titulo = $titulo;
+            $tarea->version++;
+            $tarea->save();
+
+            return $tarea;
+        });
+
+        Log::channel('tablero')->info('Tarea editada', [
+            'tarea' => $tarea->id,
+            'usuario' => $usuarioId,
+            'version' => $tarea->version,
+        ]);
+
+        $datos = $tarea->load(['creador', 'movidaPor'])->datosTablero();
+
+        return ['tarea' => $datos, 'aviso' => $this->difundir(new TareaActualizada($datos, $nombreEditor))];
     }
 
     public function eliminar(int $tareaId, ?int $usuarioId = null): array
@@ -76,7 +185,7 @@ class TareaService
         $nombre = $usuarioId ? User::whereKey($usuarioId)->value('name') : null;
         $estadoAnterior = DB::transaction(function () use ($tareaId, $usuarioId) {
             $tarea = Tarea::lockForUpdate()->find($tareaId);
-            if (! $tarea) {
+            if (! $tarea || $tarea->archivada) {
                 Log::channel('tablero')->warning('Eliminación rechazada', [
                     'tarea' => $tareaId,
                     'usuario' => $usuarioId,
@@ -109,7 +218,7 @@ class TareaService
         return ['tareaId' => $tareaId, 'aviso' => $this->difundir(new TareaEliminada($tareaId, $nombre))];
     }
 
-    public function mover(int $tareaId, string $estado, int $usuarioId, ?int $version = null): array
+    public function mover(int $tareaId, string $estado, int $usuarioId, ?int $version = null, ?string $motivo = null): array
     {
         if (! array_key_exists($estado, self::COLUMNAS)) {
             Log::channel('tablero')->warning('Movimiento rechazado', [
@@ -122,9 +231,14 @@ class TareaService
             throw new ColumnaInexistenteException;
         }
         $this->exigirUsuario($usuarioId);
-        [$tarea, $estadoAnterior] = DB::transaction(function () use ($tareaId, $estado, $usuarioId, $version) {
+
+        [$tarea, $estadoAnterior] = DB::transaction(function () use ($tareaId, $estado, $usuarioId, $version, $motivo) {
+            if ($estado === 'en_progreso' && DB::connection()->getDriverName() === 'pgsql') {
+                DB::statement('SELECT pg_advisory_xact_lock(?)', [self::BLOQUEO_WIP]);
+            }
+
             $tarea = Tarea::lockForUpdate()->find($tareaId);
-            if (! $tarea) {
+            if (! $tarea || $tarea->archivada) {
                 Log::channel('tablero')->warning('Movimiento rechazado', [
                     'tarea' => $tareaId,
                     'usuario' => $usuarioId,
@@ -144,13 +258,57 @@ class TareaService
 
                 throw new VersionDesactualizadaException;
             }
+
             $estadoAnterior = $tarea->estado;
             $this->exigirTransicion($estadoAnterior, $estado, $tarea->id, $usuarioId);
+
+            if ($estado === 'en_progreso') {
+                $limite = max(1, (int) config('kanban.limite_wip', 3));
+                $activasEnProgreso = Tarea::where('estado', 'en_progreso')
+                    ->where('archivada', false)
+                    ->count();
+
+                if ($activasEnProgreso >= $limite && $tarea->clase_servicio !== 'urgente') {
+                    Log::channel('tablero')->warning('Movimiento rechazado', [
+                        'tarea' => $tarea->id,
+                        'usuario' => $usuarioId,
+                        'estado_anterior' => $estadoAnterior,
+                        'estado_nuevo' => $estado,
+                        'wip_actual' => $activasEnProgreso,
+                        'limite_wip' => $limite,
+                        'motivo' => 'Límite WIP alcanzado',
+                    ]);
+
+                    throw new LimiteWipAlcanzadoException($limite);
+                }
+            }
+
+            if ($estado === 'suspendido') {
+                $motivoLimpio = trim((string) ($motivo ?? ''));
+                if ($motivoLimpio === '' || mb_strlen($motivoLimpio) > 255) {
+                    Log::channel('tablero')->warning('Movimiento rechazado', [
+                        'tarea' => $tarea->id,
+                        'usuario' => $usuarioId,
+                        'estado_anterior' => $estadoAnterior,
+                        'estado_nuevo' => $estado,
+                        'motivo' => 'Motivo de bloqueo inválido',
+                    ]);
+
+                    throw new MotivoBloqueoRequeridoException;
+                }
+                $tarea->motivo_bloqueo = $motivoLimpio;
+            } elseif ($estadoAnterior === 'suspendido' && $estado === 'en_progreso') {
+                $tarea->motivo_bloqueo = null;
+            }
+
             $tarea->estado = $estado;
             $tarea->movida_por = $usuarioId;
             $tarea->version++;
             if ($estado === 'por_hacer' && $tarea->comprometida_en === null) {
                 $tarea->comprometida_en = now();
+            }
+            if ($estado === 'hecho' && $tarea->finalizada_en === null) {
+                $tarea->finalizada_en = now();
             }
             $tarea->save();
 
@@ -166,16 +324,91 @@ class TareaService
 
             return [$tarea, $estadoAnterior];
         });
-        Log::channel('tablero')->info('Tarea movida', [
+
+        Log::channel('tablero')->info('Tarea movida', array_filter([
             'tarea' => $tarea->id,
             'usuario' => $usuarioId,
             'estado_anterior' => $estadoAnterior,
             'estado_nuevo' => $estado,
             'version' => $tarea->version,
-        ]);
+            'clase_servicio' => $tarea->clase_servicio,
+            'motivo_bloqueo' => $tarea->motivo_bloqueo,
+        ], fn ($valor) => $valor !== null));
+
         $datos = $tarea->load(['creador', 'movidaPor'])->datosTablero();
 
         return ['tarea' => $datos, 'aviso' => $this->difundir(new TareaMovida($datos))];
+    }
+
+    /**
+     * @return array{tareaId: int, titulo: string, movimientos: list<array<string, mixed>>}
+     */
+    public function historial(int $tareaId): array
+    {
+        $tarea = Tarea::find($tareaId);
+        if (! $tarea) {
+            throw new TareaNoEncontradaException;
+        }
+
+        $movimientos = $tarea->movimientos()
+            ->with('usuario')
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->get()
+            ->map(fn (Movimiento $mov) => [
+                'id' => $mov->id,
+                'estadoAnterior' => $mov->estado_anterior,
+                'estadoNuevo' => $mov->estado_nuevo,
+                'usuario' => $mov->usuario?->name ?? 'Sistema',
+                'creadoEn' => $mov->created_at->toISOString(),
+            ])
+            ->all();
+
+        return [
+            'tareaId' => $tarea->id,
+            'titulo' => $tarea->titulo,
+            'movimientos' => $movimientos,
+        ];
+    }
+
+    public function archivar(?int $minutos = null): int
+    {
+        $umbralMinutos = max(1, $minutos ?? (int) config('kanban.archivar_minutos', 2));
+        $corte = now()->subMinutes($umbralMinutos);
+
+        $candidatas = Tarea::where('estado', 'hecho')
+            ->where('archivada', false)
+            ->whereNotNull('finalizada_en')
+            ->where('finalizada_en', '<=', $corte)
+            ->pluck('id');
+
+        $archivadas = 0;
+
+        foreach ($candidatas as $tareaId) {
+            $fueArchivada = DB::transaction(function () use ($tareaId, $corte): bool {
+                $tarea = Tarea::lockForUpdate()->find($tareaId);
+                if (! $tarea || $tarea->archivada || $tarea->estado !== 'hecho' || ! $tarea->finalizada_en || $tarea->finalizada_en->gt($corte)) {
+                    return false;
+                }
+                $tarea->archivada = true;
+                $tarea->save();
+
+                return true;
+            });
+
+            if (! $fueArchivada) {
+                continue;
+            }
+
+            $archivadas++;
+            Log::channel('tablero')->info('Tarea archivada', [
+                'tarea' => $tareaId,
+                'umbral_minutos' => $umbralMinutos,
+            ]);
+            $this->difundir(new TareaEliminada((int) $tareaId, null));
+        }
+
+        return $archivadas;
     }
 
     private function exigirTransicion(string $origen, string $destino, int $tareaId, int $usuarioId): void

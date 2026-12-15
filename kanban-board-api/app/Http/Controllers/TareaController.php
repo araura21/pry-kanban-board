@@ -14,14 +14,44 @@ class TareaController extends Controller
         return response()->json(['tareas' => $servicio->listar()]);
     }
 
+    public function misTareas(TareaService $servicio): JsonResponse
+    {
+        return response()->json([
+            'usuario' => auth('api')->user()->name,
+            'tareas' => $servicio->listarPorUsuario(auth('api')->user()->id),
+        ]);
+    }
+
     public function crear(Request $request, TareaService $servicio): JsonResponse
     {
         $datos = $request->validate([
             'titulo' => ['required', 'string', 'max:100'],
             'creadaEn' => ['nullable', 'string', 'date'],
+            'claseServicio' => ['nullable', 'string'],
         ]);
         try {
-            return response()->json($servicio->crear(auth('api')->user()->id, $datos['titulo'], $datos['creadaEn'] ?? null), 201);
+            return response()->json(
+                $servicio->crear(
+                    auth('api')->user()->id,
+                    $datos['titulo'],
+                    $datos['creadaEn'] ?? null,
+                    $datos['claseServicio'] ?? 'estandar',
+                ),
+                201,
+            );
+        } catch (ReglaTableroException $error) {
+            return response()->json(['error' => $error->getMessage()], $error->codigoHttp());
+        }
+    }
+
+    public function editar(Request $request, int $tarea, TareaService $servicio): JsonResponse
+    {
+        $datos = $request->validate([
+            'titulo' => ['required', 'string', 'max:100'],
+            'version' => ['required', 'integer', 'min:1'],
+        ]);
+        try {
+            return response()->json($servicio->editar($tarea, $datos['titulo'], auth('api')->user()->id, (int) $datos['version']));
         } catch (ReglaTableroException $error) {
             return response()->json(['error' => $error->getMessage()], $error->codigoHttp());
         }
@@ -41,9 +71,27 @@ class TareaController extends Controller
         $datos = $request->validate([
             'estado' => ['required', 'string'],
             'version' => ['required', 'integer', 'min:1'],
+            'motivo' => ['nullable', 'string'],
         ]);
         try {
-            return response()->json($servicio->mover($tarea, $datos['estado'], auth('api')->user()->id, (int) $datos['version']));
+            return response()->json(
+                $servicio->mover(
+                    $tarea,
+                    $datos['estado'],
+                    auth('api')->user()->id,
+                    (int) $datos['version'],
+                    $datos['motivo'] ?? null,
+                ),
+            );
+        } catch (ReglaTableroException $error) {
+            return response()->json(['error' => $error->getMessage()], $error->codigoHttp());
+        }
+    }
+
+    public function historial(int $tarea, TareaService $servicio): JsonResponse
+    {
+        try {
+            return response()->json($servicio->historial($tarea));
         } catch (ReglaTableroException $error) {
             return response()->json(['error' => $error->getMessage()], $error->codigoHttp());
         }

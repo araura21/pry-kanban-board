@@ -11,13 +11,23 @@ class Tarea extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['user_id', 'titulo'];
+    protected $fillable = ['user_id', 'titulo', 'clase_servicio'];
 
-    protected $attributes = ['estado' => 'creado', 'version' => 1];
+    protected $attributes = [
+        'estado' => 'creado',
+        'version' => 1,
+        'clase_servicio' => 'estandar',
+        'archivada' => false,
+    ];
 
     protected function casts(): array
     {
-        return ['version' => 'integer', 'comprometida_en' => 'datetime'];
+        return [
+            'version' => 'integer',
+            'comprometida_en' => 'datetime',
+            'finalizada_en' => 'datetime',
+            'archivada' => 'boolean',
+        ];
     }
 
     public function creador(): BelongsTo
@@ -37,16 +47,27 @@ class Tarea extends Model
 
     public function datosTablero(): array
     {
+        $leadTimeMinutos = null;
+        if ($this->comprometida_en !== null && $this->finalizada_en !== null) {
+            $segundos = max(0, $this->comprometida_en->diffInSeconds($this->finalizada_en, false));
+            $leadTimeMinutos = round($segundos / 60, 2);
+        }
+
         return [
             'id' => $this->id,
             'titulo' => $this->titulo,
             'estado' => $this->estado,
             'version' => $this->version,
+            'claseServicio' => $this->clase_servicio ?? 'estandar',
+            'motivoBloqueo' => $this->motivo_bloqueo,
+            'creadorId' => $this->user_id,
             'creador' => $this->creador->name,
             'movidaPor' => $this->movidaPor?->name,
             'creadaEn' => $this->created_at->toISOString(),
             'comprometidaEn' => $this->comprometida_en?->toISOString(),
+            'finalizadaEn' => $this->finalizada_en?->toISOString(),
             'actualizadaEn' => $this->updated_at->toISOString(),
+            'leadTimeMinutos' => $leadTimeMinutos,
         ];
     }
 }

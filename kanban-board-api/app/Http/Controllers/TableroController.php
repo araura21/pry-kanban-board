@@ -16,6 +16,8 @@ class TableroController extends Controller
             'columnas' => TareaService::COLUMNAS,
             'transiciones' => TareaService::TRANSICIONES,
             'eliminables' => TareaService::ELIMINABLES,
+            'clasesServicio' => TareaService::CLASES_SERVICIO,
+            'limiteWip' => (int) config('kanban.limite_wip', 3),
         ]);
     }
 }
