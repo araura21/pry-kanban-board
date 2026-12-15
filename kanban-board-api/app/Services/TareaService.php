@@ -12,6 +12,7 @@ use App\Exceptions\TituloInvalidoException;
 use App\Exceptions\TransicionNoPermitidaException;
 use App\Exceptions\UsuarioNoEncontradoException;
 use App\Exceptions\VersionDesactualizadaException;
+use App\Models\Movimiento;
 use App\Models\Tarea;
 use App\Models\User;
 use Illuminate\Support\Carbon;
@@ -91,12 +92,25 @@ class TareaService
             if ($version !== null && $tarea->version !== $version) {
                 throw new VersionDesactualizadaException;
             }
-            $this->exigirTransicion($tarea->estado, $estado);
+            $estadoAnterior = $tarea->estado;
+            $this->exigirTransicion($estadoAnterior, $estado);
             $tarea->estado = $estado;
             $tarea->movida_por = $usuarioId;
             $tarea->version++;
-            $tarea->comprometida_en = now();
+            if ($estado === 'por_hacer' && $tarea->comprometida_en === null) {
+                $tarea->comprometida_en = now();
+            }
             $tarea->save();
+
+            // Para demostrar rollback ACID en vivo, descomentar la siguiente línea:
+            // throw new \RuntimeException('Falla simulada');
+
+            Movimiento::create([
+                'tarea_id' => $tarea->id,
+                'user_id' => $usuarioId,
+                'estado_anterior' => $estadoAnterior,
+                'estado_nuevo' => $estado,
+            ]);
 
             return $tarea;
         });
