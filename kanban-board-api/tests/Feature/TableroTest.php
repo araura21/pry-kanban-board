@@ -24,6 +24,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Broadcast;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 
 class TableroTest extends TestCase
@@ -115,6 +116,8 @@ class TableroTest extends TestCase
         $this->seed();
         $this->seed();
         $this->assertDatabaseCount('users', 2);
+        $this->assertDatabaseCount('tareas', 4);
+        $this->assertDatabaseCount('movimientos', 2);
         $this->postJson('/api/login', ['email' => 'ana@kanban.test', 'password' => 'secreto123'])->assertOk();
     }
 
@@ -282,6 +285,52 @@ class TableroTest extends TestCase
         $this->assertNull($tarea->comprometida_en);
         $this->assertDatabaseCount('movimientos', 0);
         Event::assertNotDispatched(TareaMovida::class);
+    }
+
+    public function test_logs_registran_operaciones_aceptadas_rechazadas_y_accesos_sin_contrasenas(): void
+    {
+        Event::fake([TareaCreada::class, TareaMovida::class, TareaEliminada::class]);
+        $rutaLog = storage_path('logs/tablero_test_'.uniqid().'.log');
+        config(['logging.channels.tablero.path' => $rutaLog]);
+        Log::forgetChannel('tablero');
+
+        try {
+            $usuario = User::factory()->create(['email' => 'logs@kanban.test', 'password' => 'clave123']);
+
+            $this->postJson('/api/login', ['email' => 'logs@kanban.test', 'password' => 'clave-erronea-999'])->assertUnauthorized();
+            $token = $this->postJson('/api/login', ['email' => 'logs@kanban.test', 'password' => 'clave123'])->assertOk()->json('access_token');
+
+            $creada = $this->conToken($token)->postJson('/api/tareas', ['titulo' => 'Probar logs'])->assertCreated()->json('tarea');
+            $this->conToken($token)->patchJson('/api/tareas/'.$creada['id'].'/mover', ['estado' => 'hecho', 'version' => 1])->assertUnprocessable();
+            $this->conToken($token)->patchJson('/api/tareas/'.$creada['id'].'/mover', ['estado' => 'por_hacer', 'version' => 1])->assertOk();
+            $this->conToken($token)->deleteJson('/api/tareas/'.$creada['id'])->assertOk();
+
+            $tareaFallida = Tarea::factory()->create(['user_id' => $usuario->id]);
+            Movimiento::creating(function () {
+                throw new \RuntimeException('Falla log');
+            });
+            try {
+                app(TareaService::class)->mover($tareaFallida->id, 'por_hacer', $usuario->id, 1);
+            } catch (\RuntimeException) {
+                // Falla esperada para comprobar que no se escribe info si la transacción revierte.
+            } finally {
+                Movimiento::flushEventListeners();
+            }
+
+            $contenido = file_get_contents($rutaLog);
+            $this->assertStringContainsString('WARNING: Inicio de sesión fallido', $contenido);
+            $this->assertStringNotContainsString('clave-erronea-999', $contenido);
+            $this->assertStringNotContainsString('clave123', $contenido);
+            $this->assertStringContainsString('INFO: Inicio de sesión correcto', $contenido);
+            $this->assertStringContainsString('INFO: Tarea creada', $contenido);
+            $this->assertStringContainsString('WARNING: Movimiento rechazado', $contenido);
+            $this->assertStringContainsString('INFO: Tarea movida', $contenido);
+            $this->assertStringContainsString('INFO: Tarea eliminada', $contenido);
+            $this->assertStringNotContainsString('"tarea":'.$tareaFallida->id, $contenido);
+        } finally {
+            Log::forgetChannel('tablero');
+            @unlink($rutaLog);
+        }
     }
 
     public function test_version_antigua_no_cambia_fechas_estado_ni_autor(): void

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Exceptions\CredencialesInvalidasException;
 use App\Models\User;
+use Illuminate\Support\Facades\Log;
 
 class AuthService
 {
@@ -14,6 +15,10 @@ class AuthService
     public function registrar(array $datos): array
     {
         $usuario = User::create($datos);
+        Log::channel('tablero')->info('Usuario registrado', [
+            'usuario' => $usuario->id,
+            'correo' => $usuario->email,
+        ]);
 
         return $this->datosAcceso(auth('api')->login($usuario), $usuario);
     }
@@ -25,10 +30,20 @@ class AuthService
     {
         $token = auth('api')->attempt(['email' => $correo, 'password' => $clave]);
         if (! $token) {
+            Log::channel('tablero')->warning('Inicio de sesión fallido', [
+                'correo' => $correo,
+            ]);
+
             throw new CredencialesInvalidasException;
         }
 
-        return $this->datosAcceso($token, auth('api')->user());
+        $usuario = auth('api')->user();
+        Log::channel('tablero')->info('Inicio de sesión correcto', [
+            'usuario' => $usuario->id,
+            'correo' => $usuario->email,
+        ]);
+
+        return $this->datosAcceso($token, $usuario);
     }
 
     /**
@@ -36,7 +51,11 @@ class AuthService
      */
     public function salir(): void
     {
+        $usuarioId = auth('api')->id();
         auth('api')->logout();
+        Log::channel('tablero')->info('Sesión cerrada', [
+            'usuario' => $usuarioId,
+        ]);
     }
 
     /**
