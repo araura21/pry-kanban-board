@@ -1,79 +1,163 @@
-/* Componente compartido de notificaciones. Lo usa public/js/notificaciones.js.
-   Las variables de color (--tinta, --papel, --menta...) vienen de kanban.css. */
+/* Notificaciones armonizadas con la superficie mate Zafiro / Cerámica / Coral. */
 
-/* Mensaje dentro de la página, generado por el servidor con <x-mensaje> (por ejemplo, errores del login). */
-.mensaje { padding: 12px 16px; margin-bottom: 22px; border: var(--borde); border-radius: 8px; background: var(--papel); font-size: 14px; overflow-wrap: anywhere; }
-.mensaje.error { color: var(--error); background: #fff0eb; }
-.mensaje.aviso { color: #674719; background: #fff4cf; }
-.mensaje.exito { background: #dffbf0; }
+.mensaje {
+    padding: 12px 15px;
+    margin-bottom: 14px;
+    border-radius: 14px;
+    border: 1px solid rgba(16, 32, 54, 0.08);
+    background: #f6f9fd;
+    font-size: 13.5px;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+}
+.mensaje.error {
+    color: #b43c3c;
+    background: #fdf2f2;
+    border-color: rgba(199, 71, 71, 0.2);
+}
+.mensaje.aviso {
+    color: #8f4b28;
+    background: #fdf4ef;
+    border-color: rgba(240, 157, 122, 0.35);
+}
+.mensaje.exito {
+    color: #205295;
+    background: #f1f7fe;
+    border-color: rgba(82, 138, 214, 0.24);
+}
 
-/* Pila de tarjetas arriba a la derecha, debajo de la cabecera */
 .notificaciones {
-    position: fixed; top: 92px; right: 20px; z-index: 50;
-    display: grid; gap: 12px; width: min(380px, calc(100vw - 32px));
+    position: fixed;
+    top: 78px;
+    right: 22px;
+    z-index: 80;
+    display: grid;
+    gap: 10px;
+    width: min(380px, calc(100vw - 32px));
     pointer-events: none;
 }
 
 .notificacion {
-    --color-tipo: var(--violeta);
-    --fondo-tipo: #f4ecfd;
-    position: relative; overflow: hidden; pointer-events: auto;
-    display: grid; grid-template-columns: auto 1fr auto; align-items: start; gap: 12px;
-    padding: 14px 12px 16px 14px;
-    border: var(--borde); border-radius: 12px;
-    background: linear-gradient(90deg, var(--fondo-tipo) 0 58px, var(--papel) 58px);
-    box-shadow: 4px 4px 0 var(--tinta);
+    --color-tipo: var(--azul-suave);
+    --fondo-icono: rgba(82, 138, 214, 0.13);
+    position: relative;
+    overflow: hidden;
+    pointer-events: auto;
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: start;
+    gap: 12px;
+    padding: 14px 14px 16px;
+    border-radius: 18px;
+    border: 1px solid rgba(16, 32, 54, 0.075);
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    box-shadow: 0 22px 46px -18px rgba(16, 32, 54, 0.24), 0 4px 12px -4px rgba(16, 32, 54, 0.08);
     color: var(--tinta);
-    animation: notificacion-entra .28s cubic-bezier(.16, 1, .3, 1);
+    animation: notificacion-entra 340ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.notificacion.exito { --color-tipo: var(--menta); --fondo-tipo: #dffbf0; }
-.notificacion.error { --color-tipo: #ff6b6b; --fondo-tipo: #fff0eb; }
-.notificacion.aviso { --color-tipo: var(--amarillo); --fondo-tipo: #fff8d6; }
-.notificacion.saliendo { animation: notificacion-sale .22s ease-in forwards; }
+.notificacion.exito { --color-tipo: var(--azul); --fondo-icono: rgba(45, 104, 188, 0.12); }
+.notificacion.error { --color-tipo: #d05151; --fondo-icono: rgba(208, 81, 81, 0.13); }
+.notificacion.aviso { --color-tipo: var(--coral-vivo); --fondo-icono: rgba(240, 157, 122, 0.18); }
+.notificacion.saliendo { animation: notificacion-sale 220ms cubic-bezier(0.4, 0, 1, 1) forwards; }
 
 .notificacion-icono {
-    display: grid; place-items: center; width: 32px; height: 32px;
-    border: var(--borde); border-radius: 50%; background: var(--color-tipo);
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 11px;
+    background: var(--fondo-icono);
 }
-.notificacion-icono svg { width: 18px; height: 18px; fill: none; stroke: var(--tinta); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.notificacion-icono svg {
+    width: 17px;
+    height: 17px;
+    fill: none;
+    stroke: var(--color-tipo);
+    stroke-width: 2.3;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
 
 .notificacion-cuerpo { min-width: 0; padding-top: 1px; }
-.notificacion-titulo { margin: 0 0 2px; font-size: 14px; font-weight: 700; line-height: 1.35; }
-.notificacion.error .notificacion-titulo { color: var(--error); }
-.notificacion-texto { margin: 0; color: var(--suave); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.notificacion-titulo {
+    margin: 0 0 2px;
+    font-size: 13.5px;
+    font-weight: 700;
+    line-height: 1.35;
+    color: var(--marino);
+}
+.notificacion.error .notificacion-titulo { color: #b43c3c; }
+.notificacion-texto {
+    margin: 0;
+    color: var(--tinta-2);
+    font-size: 12.5px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
 
 .notificacion-accion {
-    margin-top: 8px; padding: 5px 10px; min-height: 32px;
-    border: var(--borde); border-radius: 6px; background: var(--color-tipo); color: var(--tinta);
-    font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; box-shadow: 2px 2px 0 var(--tinta);
+    margin-top: 8px;
+    padding: 5px 12px;
+    min-height: 28px;
+    border: 0;
+    border-radius: 9px;
+    background: var(--marino);
+    color: #ffffff;
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: transform 200ms cubic-bezier(0.34, 1.45, 0.64, 1), background 180ms ease;
 }
-.notificacion-accion:hover { transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--tinta); }
+.notificacion-accion:hover { background: var(--azul); transform: translateY(-1px); }
 
 .notificacion-cerrar {
-    width: 28px; height: 28px; margin: -4px -2px 0 0; padding: 0;
-    border: 0; border-radius: 6px; background: transparent; color: var(--suave);
-    font-size: 20px; line-height: 1; cursor: pointer;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    margin: -3px -3px 0 0;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--tinta-3);
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    transition: background 160ms ease, color 160ms ease;
 }
-.notificacion-cerrar:hover { background: #00000010; color: var(--tinta); }
-.notificacion :is(button):focus-visible { outline: 3px solid var(--violeta); outline-offset: 2px; }
+.notificacion-cerrar:hover { background: rgba(16, 32, 54, 0.06); color: var(--marino); }
 
-/* Barra que se vacía hasta que la tarjeta se cierra sola; se pausa al pasar el ratón */
 .notificacion-progreso {
-    position: absolute; left: 0; bottom: 0; width: 100%; height: 4px;
-    background: var(--color-tipo); border-top: 1px solid var(--tinta);
-    transform-origin: left; animation: notificacion-progreso linear forwards;
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 100%;
+    height: 2.5px;
+    background: linear-gradient(90deg, var(--color-tipo), var(--coral));
+    transform-origin: left;
+    animation: notificacion-progreso linear forwards;
 }
 .notificacion:hover .notificacion-progreso,
 .notificacion:focus-within .notificacion-progreso { animation-play-state: paused; }
 
-@keyframes notificacion-entra { from { opacity: 0; transform: translateX(24px); } }
-@keyframes notificacion-sale { to { opacity: 0; transform: translateX(24px); } }
-@keyframes notificacion-progreso { to { transform: scaleX(0); } }
+@keyframes notificacion-entra {
+    from { opacity: 0; transform: translateX(22px) scale(0.96); }
+    to { opacity: 1; transform: translateX(0) scale(1); }
+}
+@keyframes notificacion-sale {
+    to { opacity: 0; transform: translateX(22px) scale(0.96); }
+}
+@keyframes notificacion-progreso {
+    to { transform: scaleX(0); }
+}
 
 @media (prefers-reduced-motion: reduce) {
     .notificacion, .notificacion.saliendo { animation: none; }
 }
-
 @media (max-width: 700px) {
-    .notificaciones { top: 12px; right: 16px; left: 16px; width: auto; }
+    .notificaciones { top: 14px; right: 14px; left: 14px; width: auto; }
 }
