@@ -1,5 +1,6 @@
 # Negocio
 
-Carpeta dedicada a explicar las reglas, delimitaciones para el proyecto
+Carpeta dedicada a explicar las reglas y delimitaciones del proyecto.
 
-La [especificación de requisitos](<Requisitos Tablero Kanban.docx>) es la referencia principal de alcance, reglas y aceptación del sistema completo.
+- [Especificación de requisitos (resumen ejecutivo)](RequisitosTableroKanban_CuzcoMorilloRaura.docx)
+- [Especificación de Requisitos de Software — SRS IEEE 830](SRS_IEEE830_TableroKanban_CuzcoMorilloRaura.docx)
