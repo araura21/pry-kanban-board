@@ -1,21 +1,19 @@
 # Contrato de la interfaz
 
 ## THESIS
-Un tablero compartido que permite al equipo convertir ideas en trabajo comprometido y observar los cambios en vivo.
+Un tablero Kanban compartido en tiempo real que permite al equipo llevar ideas desde la creación hasta la entrega con límite WIP visible, bloqueos explícitos, historial auditable y sincronización en vivo.
 
 ## OWN-WORLD
-Herramienta académica de uso diario, en español, con Blade y JavaScript sencillo. Fondo claro, columnas suaves, tarjetas con borde y verde oscuro para acciones; la claridad de las tareas tiene prioridad.
+Herramienta académica en español con estética editorial mate (azules serenos `#e9f0f7`/`#2d68bc`, marino `#102036`, cerámica blanca `#ffffff` y coral cálido `#f09d7a`), construida con Blade, CSS sin framework externo y JavaScript modular.
 
 ## STORY
-La persona entra con su cuenta, ve el tablero del equipo, crea una idea y la compromete para pasarla a Por hacer. Cada pantalla observa los cambios confirmados del mismo tablero.
+La persona inicia sesión con JWT, visualiza el estado del flujo y las cinco columnas del tablero del equipo, crea tarjetas con su clase de servicio, las desplaza arrastrando o mediante acciones rápidas, registra bloqueos cuando hay impedimentos, edita títulos con control de versión, consulta el historial ACID de cada tarjeta y filtra sus propias tarjetas mientras todas las pantallas se mantienen sincronizadas por WebSocket.
 
 ## FIRST VIEWPORT
-Encabezado con identidad, usuario y salida; título del tablero y estado de conexión; formulario de creación; cinco columnas y contadores. Sin métricas ni controles que correspondan a los módulos futuros.
+Rail lateral de navegación rápida, cabecera bento con estado de conexión en vivo, titular editorial, botón CTA coral y panel `Flujo actual` (activas, barra segmentada, WIP, Hecho y Lead Time), barra de creación con clase de servicio y fecha opcional, filtro `Todas / Mis tarjetas` y tablero horizontal de cinco columnas.
 
 ## FORM
-Se conserva la estructura fijada por la guía de clase y los documentos base: cinco columnas horizontales, formulario sencillo y botones en la tarjeta. No se abrió una elección de identidad visual ni una competición de conceptos. Excepción al seed: encargo funcional con estructura previamente especificada, resuelto directamente como ampliación de esa estructura (new-work, sección 3, excepción para solicitud precisa). A 905 px el tablero se desplaza horizontalmente; el documento exterior no desborda.
+Cinco columnas horizontales con desplazamiento controlado, tarjetas con jerarquía clara y fila de acciones adaptable (`flex-wrap`), arrastrar y soltar en columnas permitidas y tres modales mate accesibles (`modal-suspender`, `modal-editar` y `modal-historial`).
 
 ## QUALITY BAR
-Barra de calidad derivada del encargo, sin afirmar una referencia externa o un comp aprobado: cinco columnas reconocibles, tareas legibles, acciones disponibles reales, estados vacíos claros, foco visible y conservado ante cambios remotos, rechazo comprensible y recuperación sin repetir escrituras. Sin adornos o funciones futuras que dificulten la explicación en clase.
-
-La revisión visual se limita a escritorio de 1265 px y ventana real de 905 px. La herramienta no aplicó el ancho móvil solicitado; no se presenta ese intento como evidencia móvil.
+Cinco columnas reconocibles, textos seguros con `textContent`, acciones alineadas con las reglas de `TareaService`, feedback claro en rechazos (`401`, `404`, `409`, `422`), recuperación guiada ante caída de Reverb sin repetir escrituras y animaciones fluidas que respetan `prefers-reduced-motion`. La verificación visual se ha realizado en escritorio con navegador real; sigue pendiente la validación formal en dispositivo móvil físico.
