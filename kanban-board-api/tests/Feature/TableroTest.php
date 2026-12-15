@@ -14,6 +14,7 @@ use App\Exceptions\TituloInvalidoException;
 use App\Exceptions\TransicionNoPermitidaException;
 use App\Exceptions\UsuarioNoEncontradoException;
 use App\Exceptions\VersionDesactualizadaException;
+use App\Models\Movimiento;
 use App\Models\Tarea;
 use App\Models\User;
 use App\Services\AuthService;
@@ -246,7 +247,41 @@ class TableroTest extends TestCase
         $this->assertSame($actor->id, $tarea->movida_por);
         $this->assertNotNull($tarea->comprometida_en);
         $respuesta->assertJsonPath('tarea.comprometidaEn', $tarea->comprometida_en->toISOString());
+        $this->assertDatabaseHas('movimientos', [
+            'tarea_id' => $tarea->id,
+            'user_id' => $actor->id,
+            'estado_anterior' => 'creado',
+            'estado_nuevo' => 'por_hacer',
+        ]);
         Event::assertDispatched(TareaMovida::class);
+    }
+
+    public function test_si_falla_el_registro_del_movimiento_la_transaccion_revierte_la_tarea(): void
+    {
+        Event::fake([TareaMovida::class]);
+        $tarea = Tarea::factory()->create();
+        $actor = User::factory()->create();
+
+        Movimiento::creating(function () {
+            throw new \RuntimeException('Falla simulada');
+        });
+
+        try {
+            app(TareaService::class)->mover($tarea->id, 'por_hacer', $actor->id, 1);
+            $this->fail('Se esperaba una falla simulada durante la transacción.');
+        } catch (\RuntimeException $error) {
+            $this->assertSame('Falla simulada', $error->getMessage());
+        } finally {
+            Movimiento::flushEventListeners();
+        }
+
+        $tarea->refresh();
+        $this->assertSame('creado', $tarea->estado);
+        $this->assertSame(1, $tarea->version);
+        $this->assertNull($tarea->movida_por);
+        $this->assertNull($tarea->comprometida_en);
+        $this->assertDatabaseCount('movimientos', 0);
+        Event::assertNotDispatched(TareaMovida::class);
     }
 
     public function test_version_antigua_no_cambia_fechas_estado_ni_autor(): void
