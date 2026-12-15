@@ -2,11 +2,15 @@
 
 namespace Tests\Feature;
 
+use App\Events\TareaActualizada;
 use App\Events\TareaCreada;
 use App\Events\TareaEliminada;
 use App\Events\TareaMovida;
+use App\Exceptions\ClaseServicioInvalidaException;
 use App\Exceptions\ColumnaInexistenteException;
 use App\Exceptions\CredencialesInvalidasException;
+use App\Exceptions\LimiteWipAlcanzadoException;
+use App\Exceptions\MotivoBloqueoRequeridoException;
 use App\Exceptions\ReglaTableroException;
 use App\Exceptions\TareaNoEliminableException;
 use App\Exceptions\TareaNoEncontradaException;
@@ -35,9 +39,13 @@ class TableroTest extends TestCase
     {
         $this->getJson('/api/me')->assertUnauthorized();
         $this->getJson('/api/tareas')->assertUnauthorized();
+        $this->getJson('/api/mis-tareas')->assertUnauthorized();
         $this->postJson('/api/tareas', ['titulo' => 'Prueba'])->assertUnauthorized();
+        $this->patchJson('/api/tareas/1', ['titulo' => 'Editada', 'version' => 1])->assertUnauthorized();
         $this->patchJson('/api/tareas/1/mover', ['estado' => 'por_hacer', 'version' => 1])->assertUnauthorized();
+        $this->getJson('/api/tareas/1/movimientos')->assertUnauthorized();
         $this->deleteJson('/api/tareas/1')->assertUnauthorized();
+        $this->postJson('/api/refresh')->assertUnauthorized();
         $this->postJson('/api/logout')->assertUnauthorized();
         $this->postJson('/api/broadcasting/auth', ['socket_id' => '1.1', 'channel_name' => 'private-tablero'])->assertUnauthorized();
         $this->assertDatabaseCount('tareas', 0);
@@ -117,7 +125,7 @@ class TableroTest extends TestCase
         $this->seed();
         $this->assertDatabaseCount('users', 2);
         $this->assertDatabaseCount('tareas', 4);
-        $this->assertDatabaseCount('movimientos', 2);
+        $this->assertDatabaseCount('movimientos', 3);
         $this->postJson('/api/login', ['email' => 'ana@kanban.test', 'password' => 'secreto123'])->assertOk();
     }
 
@@ -130,7 +138,11 @@ class TableroTest extends TestCase
         $segunda = Tarea::factory()->create(['user_id' => $autor->id, 'created_at' => $fecha]);
         $tareas = $this->actingAs($lector, 'api')->getJson('/api/tareas')->assertOk()->json('tareas');
         $this->assertSame([$primera->id, $segunda->id], array_column($tareas, 'id'));
-        $this->assertSame(['id', 'titulo', 'estado', 'version', 'creador', 'movidaPor', 'creadaEn', 'comprometidaEn', 'actualizadaEn'], array_keys($tareas[0]));
+        $this->assertSame([
+            'id', 'titulo', 'estado', 'version', 'claseServicio', 'motivoBloqueo',
+            'creadorId', 'creador', 'movidaPor', 'creadaEn', 'comprometidaEn',
+            'finalizadaEn', 'actualizadaEn', 'leadTimeMinutos',
+        ], array_keys($tareas[0]));
         $this->assertIsInt($tareas[0]['version']);
         $this->assertNull($tareas[0]['movidaPor']);
     }
@@ -422,11 +434,13 @@ class TableroTest extends TestCase
 
         $casos = [
             [TituloInvalidoException::class, 422, fn () => $servicio->crear($usuario->id, '   ')],
+            [ClaseServicioInvalidaException::class, 422, fn () => $servicio->crear($usuario->id, 'Valida', null, 'vip')],
             [UsuarioNoEncontradoException::class, 422, fn () => $servicio->crear(999999, 'Valida')],
             [ColumnaInexistenteException::class, 422, fn () => $servicio->mover($tarea->id, 'inventada', $usuario->id, 1)],
             [TareaNoEncontradaException::class, 404, fn () => $servicio->mover(999999, 'por_hacer', $usuario->id, 1)],
             [VersionDesactualizadaException::class, 409, fn () => $servicio->mover($tarea->id, 'por_hacer', $usuario->id, 99)],
             [TransicionNoPermitidaException::class, 422, fn () => $servicio->mover($tarea->id, 'hecho', $usuario->id, 1)],
+            [MotivoBloqueoRequeridoException::class, 422, fn () => $servicio->mover($enProgreso->id, 'suspendido', $usuario->id, 1, '   ')],
             [TareaNoEliminableException::class, 422, fn () => $servicio->eliminar($enProgreso->id, $usuario->id)],
             [CredencialesInvalidasException::class, 401, fn () => $auth->entrar('nadie@kanban.test', 'incorrecta')],
         ];
@@ -516,6 +530,174 @@ class TableroTest extends TestCase
             ->postJson('/api/tareas', ['titulo' => 'Solo para los demás'], ['X-Socket-ID' => '123.456'])
             ->assertCreated();
         Event::assertDispatched(TareaCreada::class, fn ($evento) => $evento->socket === '123.456');
+    }
+
+    public function test_flujo_wip_urgente_suspender_reanudar_y_entrega_con_lead_time(): void
+    {
+        Event::fake([TareaCreada::class, TareaMovida::class]);
+        config(['kanban.limite_wip' => 2]);
+        $usuario = User::factory()->create();
+        $this->actingAs($usuario, 'api');
+
+        $t1 = Tarea::factory()->create(['user_id' => $usuario->id, 'estado' => 'por_hacer', 'version' => 2, 'comprometida_en' => now()->subMinutes(15)]);
+        $t2 = Tarea::factory()->create(['user_id' => $usuario->id, 'estado' => 'por_hacer', 'version' => 2, 'comprometida_en' => now()->subMinutes(10)]);
+        $t3 = Tarea::factory()->create(['user_id' => $usuario->id, 'estado' => 'por_hacer', 'version' => 2, 'clase_servicio' => 'fecha_fija', 'comprometida_en' => now()->subMinutes(8)]);
+        $tUrgente = Tarea::factory()->create(['user_id' => $usuario->id, 'estado' => 'por_hacer', 'version' => 2, 'clase_servicio' => 'urgente', 'comprometida_en' => now()->subMinutes(5)]);
+
+        $this->patchJson("/api/tareas/{$t1->id}/mover", ['estado' => 'en_progreso', 'version' => 2])->assertOk();
+        $this->patchJson("/api/tareas/{$t2->id}/mover", ['estado' => 'en_progreso', 'version' => 2])->assertOk();
+
+        // Con WIP=2 lleno, una tarea fecha_fija es rechazada con LimiteWipAlcanzadoException (422).
+        $this->patchJson("/api/tareas/{$t3->id}/mover", ['estado' => 'en_progreso', 'version' => 2])
+            ->assertUnprocessable()
+            ->assertJsonPath('error', 'Capacidad máxima alcanzada (límite WIP: 2).');
+
+        // Una tarea urgente sí puede superar el límite WIP.
+        $this->patchJson("/api/tareas/{$tUrgente->id}/mover", ['estado' => 'en_progreso', 'version' => 2])
+            ->assertOk()
+            ->assertJsonPath('tarea.estado', 'en_progreso');
+
+        // Suspender exige motivo; sin motivo se rechaza.
+        $this->patchJson("/api/tareas/{$t1->id}/mover", ['estado' => 'suspendido', 'version' => 3, 'motivo' => '   '])
+            ->assertUnprocessable();
+        $this->patchJson("/api/tareas/{$t1->id}/mover", ['estado' => 'suspendido', 'version' => 3, 'motivo' => 'Esperando credenciales'])
+            ->assertOk()
+            ->assertJsonPath('tarea.motivoBloqueo', 'Esperando credenciales');
+
+        // Reanudar con WIP todavía lleno (2/2: t2 y tUrgente) se rechaza y CONSERVA motivo_bloqueo.
+        $this->patchJson("/api/tareas/{$t1->id}/mover", ['estado' => 'en_progreso', 'version' => 4])
+            ->assertUnprocessable();
+        $this->assertSame('Esperando credenciales', $t1->fresh()->motivo_bloqueo);
+
+        // Entregar t2 en Hecho libera cupo WIP y calcula Lead Time.
+        $entrega = $this->patchJson("/api/tareas/{$t2->id}/mover", ['estado' => 'hecho', 'version' => 3])
+            ->assertOk()
+            ->assertJsonPath('tarea.estado', 'hecho');
+        $this->assertNotNull($entrega->json('tarea.finalizadaEn'));
+        $this->assertGreaterThanOrEqual(9.5, $entrega->json('tarea.leadTimeMinutos'));
+
+        // Desde Hecho no se puede mover a otra columna.
+        $this->patchJson("/api/tareas/{$t2->id}/mover", ['estado' => 'en_progreso', 'version' => 4])
+            ->assertUnprocessable();
+
+        // Ahora con WIP 1/2, t1 se reanuda y limpia motivo_bloqueo.
+        $this->patchJson("/api/tareas/{$t1->id}/mover", ['estado' => 'en_progreso', 'version' => 4])
+            ->assertOk()
+            ->assertJsonPath('tarea.motivoBloqueo', null);
+    }
+
+    public function test_historial_devuelve_movimientos_ordenados_y_404_si_no_existe(): void
+    {
+        Event::fake([TareaMovida::class]);
+        $usuario = User::factory()->create(['name' => 'Ana']);
+        $tarea = Tarea::factory()->create(['user_id' => $usuario->id]);
+        $this->actingAs($usuario, 'api');
+
+        $this->patchJson("/api/tareas/{$tarea->id}/mover", ['estado' => 'por_hacer', 'version' => 1])->assertOk();
+        $this->patchJson("/api/tareas/{$tarea->id}/mover", ['estado' => 'en_progreso', 'version' => 2])->assertOk();
+
+        $this->getJson("/api/tareas/{$tarea->id}/movimientos")
+            ->assertOk()
+            ->assertJsonCount(2, 'movimientos')
+            ->assertJsonPath('movimientos.0.estadoAnterior', 'creado')
+            ->assertJsonPath('movimientos.0.estadoNuevo', 'por_hacer')
+            ->assertJsonPath('movimientos.1.estadoAnterior', 'por_hacer')
+            ->assertJsonPath('movimientos.1.estadoNuevo', 'en_progreso')
+            ->assertJsonPath('movimientos.1.usuario', 'Ana');
+
+        $this->getJson('/api/tareas/999999/movimientos')->assertNotFound();
+    }
+
+    public function test_editar_titulo_usa_version_optimista_y_emite_evento(): void
+    {
+        Event::fake([TareaActualizada::class]);
+        $usuario = User::factory()->create(['name' => 'Luis']);
+        $tarea = Tarea::factory()->create(['user_id' => $usuario->id, 'titulo' => 'Original']);
+        $this->actingAs($usuario, 'api');
+
+        $this->patchJson("/api/tareas/{$tarea->id}", ['titulo' => '  Corregido  ', 'version' => 1])
+            ->assertOk()
+            ->assertJsonPath('tarea.titulo', 'Corregido')
+            ->assertJsonPath('tarea.version', 2);
+
+        Event::assertDispatched(TareaActualizada::class, fn ($e) => $e->tarea['titulo'] === 'Corregido' && $e->editadaPor === 'Luis');
+
+        // Versión antigua responde 409 Conflict sin modificar el título.
+        $this->patchJson("/api/tareas/{$tarea->id}", ['titulo' => 'Viejo', 'version' => 1])
+            ->assertConflict();
+        $this->assertSame('Corregido', $tarea->fresh()->titulo);
+    }
+
+    public function test_mis_tareas_devuelve_solo_las_tarjetas_del_usuario_del_token(): void
+    {
+        $ana = User::factory()->create(['name' => 'Ana']);
+        $luis = User::factory()->create(['name' => 'Luis']);
+        $tareaAna = Tarea::factory()->create(['user_id' => $ana->id, 'titulo' => 'De Ana']);
+        $tareaLuis = Tarea::factory()->create(['user_id' => $luis->id, 'titulo' => 'De Luis']);
+
+        $tokenAna = auth('api')->login($ana);
+        $tokenLuis = auth('api')->login($luis);
+
+        $this->conToken($tokenAna)->getJson('/api/mis-tareas')
+            ->assertOk()
+            ->assertJsonCount(1, 'tareas')
+            ->assertJsonPath('tareas.0.id', $tareaAna->id);
+
+        $this->conToken($tokenLuis)->getJson('/api/mis-tareas')
+            ->assertOk()
+            ->assertJsonCount(1, 'tareas')
+            ->assertJsonPath('tareas.0.id', $tareaLuis->id);
+    }
+
+    public function test_refresh_renueva_el_token_e_invalida_el_anterior(): void
+    {
+        $usuario = User::factory()->create();
+        $tokenOriginal = auth('api')->login($usuario);
+
+        $nuevoToken = $this->conToken($tokenOriginal)
+            ->postJson('/api/refresh')
+            ->assertOk()
+            ->assertJsonPath('token_type', 'bearer')
+            ->assertJsonPath('usuario.id', $usuario->id)
+            ->json('access_token');
+
+        $this->assertNotSame($tokenOriginal, $nuevoToken);
+        $this->conToken($nuevoToken)->getJson('/api/me')->assertOk()->assertJsonPath('id', $usuario->id);
+        $this->conToken($tokenOriginal)->getJson('/api/me')->assertUnauthorized();
+    }
+
+    public function test_archivado_automatico_oculta_tareas_vencidas_en_hecho_conservando_registro(): void
+    {
+        Event::fake([TareaEliminada::class]);
+        config(['kanban.archivar_minutos' => 2]);
+        $usuario = User::factory()->create();
+
+        $vencida = Tarea::factory()->create([
+            'user_id' => $usuario->id,
+            'estado' => 'hecho',
+            'comprometida_en' => now()->subMinutes(10),
+            'finalizada_en' => now()->subMinutes(5),
+        ]);
+        $reciente = Tarea::factory()->create([
+            'user_id' => $usuario->id,
+            'estado' => 'hecho',
+            'comprometida_en' => now()->subMinutes(3),
+            'finalizada_en' => now()->subSeconds(30),
+        ]);
+
+        $this->artisan('tareas:archivar')->expectsOutput('Tareas archivadas: 1.')->assertSuccessful();
+        $this->artisan('tareas:archivar')->expectsOutput('Tareas archivadas: 0.')->assertSuccessful();
+
+        $this->assertTrue($vencida->fresh()->archivada);
+        $this->assertFalse($reciente->fresh()->archivada);
+        $this->assertDatabaseHas('tareas', ['id' => $vencida->id, 'archivada' => true]);
+
+        $this->actingAs($usuario, 'api')->getJson('/api/tareas')
+            ->assertOk()
+            ->assertJsonCount(1, 'tareas')
+            ->assertJsonPath('tareas.0.id', $reciente->id);
+
+        Event::assertDispatchedTimes(TareaEliminada::class, 1);
     }
 
     /**

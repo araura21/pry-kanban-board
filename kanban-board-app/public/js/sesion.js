@@ -81,6 +81,17 @@ window.Sesion = (() => {
         return resultado;
     }
 
+    async function refrescar() {
+        const respuesta = await fetch('/api/refresh', {
+            method: 'POST',
+            headers: { 'Accept': 'application/json', ...cabeceras() },
+        });
+        if (!respuesta.ok) throw new Error('No se pudo renovar el token.');
+        const datos = await respuesta.json();
+        guardar(datos);
+        return datos;
+    }
+
     async function salir() {
         window.echoTablero?.disconnect();
         try {
@@ -114,5 +125,5 @@ window.Sesion = (() => {
         if (persisted) window.location.reload();
     });
 
-    return { token, guardar, cabeceras, pedir, salir };
+    return { token, usuario, guardar, cabeceras, pedir, refrescar, salir };
 })();

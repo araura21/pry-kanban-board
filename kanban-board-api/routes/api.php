@@ -18,9 +18,13 @@ Route::middleware('throttle:10,1')->group(function () {
 Route::middleware('auth:api')->group(function () {
     Route::get('/me', [AuthController::class, 'yo']);
     Route::post('/logout', [AuthController::class, 'salir']);
+    Route::post('/refresh', [AuthController::class, 'refrescar']);
     Route::get('/tareas', [TareaController::class, 'listar']);
+    Route::get('/mis-tareas', [TareaController::class, 'misTareas']);
     Route::post('/tareas', [TareaController::class, 'crear']);
+    Route::patch('/tareas/{tarea}', [TareaController::class, 'editar'])->whereNumber('tarea');
     Route::delete('/tareas/{tarea}', [TareaController::class, 'eliminar'])->whereNumber('tarea');
     Route::patch('/tareas/{tarea}/mover', [TareaController::class, 'mover'])->whereNumber('tarea');
+    Route::get('/tareas/{tarea}/movimientos', [TareaController::class, 'historial'])->whereNumber('tarea');
     Route::post('/broadcasting/auth', fn (Request $request) => Broadcast::auth($request));
 });

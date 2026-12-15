@@ -59,6 +59,23 @@ class AuthService
     }
 
     /**
+     * Renueva el JWT actual emitiendo uno nuevo e invalidando el anterior.
+     *
+     * @return array{access_token: string, token_type: string, expires_in: int, usuario: array{id: int, name: string, email: string}}
+     */
+    public function refrescar(): array
+    {
+        $nuevoToken = auth('api')->refresh();
+        $usuario = auth('api')->setToken($nuevoToken)->user();
+        Log::channel('tablero')->info('Token renovado', [
+            'usuario' => $usuario->id,
+            'correo' => $usuario->email,
+        ]);
+
+        return $this->datosAcceso($nuevoToken, $usuario);
+    }
+
+    /**
      * @return array{id: int, name: string, email: string}
      */
     public function datosUsuario(User $usuario): array

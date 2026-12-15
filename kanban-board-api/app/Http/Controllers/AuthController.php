@@ -46,4 +46,9 @@ class AuthController extends Controller
 
         return response()->json(['mensaje' => 'Sesión cerrada correctamente.']);
     }
+
+    public function refrescar(): JsonResponse
+    {
+        return response()->json($this->servicio->refrescar());
+    }
 }

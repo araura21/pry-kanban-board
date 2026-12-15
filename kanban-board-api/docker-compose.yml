@@ -39,5 +39,15 @@ services:
     depends_on:
       db:
         condition: service_healthy
+  scheduler:
+    build: .
+    volumes:
+      - .:/var/www/html
+    command: php artisan schedule:work
+    depends_on:
+      db:
+        condition: service_healthy
+      reverb:
+        condition: service_started
 volumes:
   postgres_data:

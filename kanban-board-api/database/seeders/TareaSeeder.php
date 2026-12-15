@@ -22,38 +22,66 @@ class TareaSeeder extends Seeder
         }
 
         $tarjetas = [
-            ['titulo' => 'Definir endpoints de reportes', 'creador' => $ana, 'estado' => 'creado', 'movida_por' => null],
-            ['titulo' => 'Revisar diseño responsive del tablero', 'creador' => $luis, 'estado' => 'creado', 'movida_por' => null],
-            ['titulo' => 'Configurar autenticación JWT en API', 'creador' => $ana, 'estado' => 'por_hacer', 'movida_por' => $ana],
-            ['titulo' => 'Validar historial de movimientos ACID', 'creador' => $luis, 'estado' => 'por_hacer', 'movida_por' => $luis],
+            [
+                'titulo' => 'Definir endpoints de reportes',
+                'creador' => $ana,
+                'clase' => 'estandar',
+                'estado' => 'creado',
+                'pasos' => [],
+            ],
+            [
+                'titulo' => 'Revisar diseño responsive del tablero',
+                'creador' => $luis,
+                'clase' => 'fecha_fija',
+                'estado' => 'creado',
+                'pasos' => [],
+            ],
+            [
+                'titulo' => 'Configurar autenticación JWT en API',
+                'creador' => $ana,
+                'clase' => 'estandar',
+                'estado' => 'por_hacer',
+                'pasos' => [['creado', 'por_hacer', $ana]],
+            ],
+            [
+                'titulo' => 'Validar historial de movimientos ACID',
+                'creador' => $luis,
+                'clase' => 'urgente',
+                'estado' => 'en_progreso',
+                'pasos' => [
+                    ['creado', 'por_hacer', $luis],
+                    ['por_hacer', 'en_progreso', $ana],
+                ],
+            ],
         ];
 
         foreach ($tarjetas as $datos) {
-            $tarea = Tarea::where('titulo', $datos['titulo'])->first();
-            if ($tarea) {
+            if (Tarea::where('titulo', $datos['titulo'])->exists()) {
                 continue;
             }
 
             $tarea = new Tarea([
                 'user_id' => $datos['creador']->id,
                 'titulo' => $datos['titulo'],
+                'clase_servicio' => $datos['clase'],
             ]);
 
-            if ($datos['estado'] === 'por_hacer') {
-                $tarea->estado = 'por_hacer';
-                $tarea->movida_por = $datos['movida_por']->id;
-                $tarea->version = 2;
-                $tarea->comprometida_en = now();
+            if ($datos['pasos'] !== []) {
+                $ultimoPaso = end($datos['pasos']);
+                $tarea->estado = $datos['estado'];
+                $tarea->movida_por = $ultimoPaso[2]->id;
+                $tarea->version = 1 + count($datos['pasos']);
+                $tarea->comprometida_en = now()->subMinutes(10);
             }
 
             $tarea->save();
 
-            if ($datos['estado'] === 'por_hacer') {
+            foreach ($datos['pasos'] as [$anterior, $nuevo, $actor]) {
                 Movimiento::create([
                     'tarea_id' => $tarea->id,
-                    'user_id' => $datos['movida_por']->id,
-                    'estado_anterior' => 'creado',
-                    'estado_nuevo' => 'por_hacer',
+                    'user_id' => $actor->id,
+                    'estado_anterior' => $anterior,
+                    'estado_nuevo' => $nuevo,
                 ]);
             }
         }

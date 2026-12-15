@@ -6,11 +6,29 @@ const eliminadas = new Set();
 const ocupadas = new Set();
 const formulario = document.getElementById('crear-tarea');
 const titulo = document.getElementById('titulo');
+const claseServicio = document.getElementById('clase-servicio');
 const creadaEn = document.getElementById('creada-en');
 const tableroScroll = document.getElementById('tablero-scroll');
+
+const modalSuspender = document.getElementById('modal-suspender');
+const formSuspender = document.getElementById('form-suspender');
+const motivoInput = document.getElementById('motivo-bloqueo');
+const suspenderNombre = document.getElementById('suspender-nombre-tarea');
+
+const modalEditar = document.getElementById('modal-editar');
+const formEditar = document.getElementById('form-editar');
+const editarTituloInput = document.getElementById('editar-titulo');
+
+const modalHistorial = document.getElementById('modal-historial');
+const historialNombre = document.getElementById('historial-nombre-tarea');
+const listaHistorial = document.getElementById('lista-historial');
+
 let arrastre = null;
 let fantasma = null;
 let primeraCarga = true;
+let filtroActual = 'todas';
+let tareaPendienteSuspender = null;
+let tareaPendienteEditar = null;
 
 const formatoFechaCorta = new Intl.DateTimeFormat('es-EC', {
     timeZone: 'America/Guayaquil',
@@ -46,31 +64,47 @@ function crearSvg(viewBox, trazos, anchoTrazo = 1.9) {
 
 function actualizarMetricas(ordenadas) {
     const totalEl = document.getElementById('metrica-total');
-    const creadoEl = document.getElementById('metrica-creado');
-    const porHacerEl = document.getElementById('metrica-por-hacer');
+    const wipEl = document.getElementById('metrica-wip');
+    const celdaWip = document.getElementById('celda-wip');
+    const hechoEl = document.getElementById('metrica-hecho');
+    const leadEl = document.getElementById('metrica-leadtime');
     const barra = document.getElementById('barra-segmentos');
     if (!totalEl || !barra) return;
 
     const total = ordenadas.length;
     const enCreado = ordenadas.filter(t => t.estado === 'creado').length;
-    const comprometidas = total - enCreado;
+    const enPorHacer = ordenadas.filter(t => t.estado === 'por_hacer').length;
+    const enProgreso = ordenadas.filter(t => t.estado === 'en_progreso').length;
+    const entregadas = ordenadas.filter(t => t.estado === 'hecho');
+    const conLead = entregadas.filter(t => typeof t.leadTimeMinutos === 'number');
+    const promedioLead = conLead.length
+        ? (conLead.reduce((acc, t) => acc + t.leadTimeMinutos, 0) / conLead.length).toFixed(1) + ' min'
+        : '—';
 
     totalEl.textContent = String(total).padStart(2, '0');
-    if (creadoEl) creadoEl.textContent = String(enCreado).padStart(2, '0');
-    if (porHacerEl) porHacerEl.textContent = String(comprometidas).padStart(2, '0');
+    if (wipEl) wipEl.textContent = `${enProgreso}/${config.limiteWip}`;
+    if (celdaWip) celdaWip.classList.toggle('wip-excedido', enProgreso > config.limiteWip);
+    if (hechoEl) hechoEl.textContent = String(entregadas.length).padStart(2, '0');
+    if (leadEl) leadEl.textContent = promedioLead;
 
     const totalSegmentos = 22;
-    const segCreado = total ? Math.round((enCreado / total) * totalSegmentos) : 0;
-    const segCompromiso = total ? Math.max(0, totalSegmentos - segCreado) : 0;
+    const proporciones = [
+        ['activo-hecho', entregadas.length],
+        ['activo-progreso', enProgreso],
+        ['activo-compromiso', enPorHacer],
+        ['activo-creado', enCreado],
+    ];
 
     barra.replaceChildren();
-    for (let i = 0; i < totalSegmentos; i++) {
-        let clase = 'segmento';
-        if (total > 0) {
-            if (i < segCompromiso) clase += ' activo-compromiso';
-            else if (i < segCompromiso + segCreado) clase += ' activo-creado';
+    const clases = [];
+    if (total > 0) {
+        for (const [clase, cantidad] of proporciones) {
+            const n = Math.round((cantidad / total) * totalSegmentos);
+            for (let i = 0; i < n && clases.length < totalSegmentos; i++) clases.push(clase);
         }
-        barra.append(textoElemento('span', clase, ''));
+    }
+    for (let i = 0; i < totalSegmentos; i++) {
+        barra.append(textoElemento('span', 'segmento' + (clases[i] ? ' ' + clases[i] : ''), ''));
     }
 }
 
@@ -90,21 +124,34 @@ function dibujarTablero() {
         const contenedor = document.getElementById('tarjetas-' + estado);
         const lista = ordenadas.filter(tarea => tarea.estado === estado);
         contenedor.replaceChildren();
-        document.getElementById('cantidad-' + estado).textContent = lista.length;
+        const contador = document.getElementById('cantidad-' + estado);
+        contador.textContent = estado === 'en_progreso'
+            ? `${lista.length}/${config.limiteWip}`
+            : String(lista.length);
 
         for (const tarea of lista) {
-            const tarjeta = textoElemento('article', 'tarjeta', '');
+            const claseTarjeta = ['tarjeta'];
+            if (tarea.claseServicio === 'urgente') claseTarjeta.push('clase-urgente');
+            if (tarea.estado === 'suspendido') claseTarjeta.push('estado-suspendido');
+            const tarjeta = textoElemento('article', claseTarjeta.join(' '), '');
             tarjeta.dataset.id = tarea.id;
             tarjeta.tabIndex = -1;
             if (primeraCarga) {
                 tarjeta.classList.add('recien-dibujada');
-                tarjeta.style.animationDelay = Math.min(indiceAnimacion * 42, 340) + 'ms';
+                tarjeta.style.animationDelay = Math.min(indiceAnimacion * 40, 320) + 'ms';
                 indiceAnimacion++;
             }
 
             const cabecera = textoElemento('div', 'cabecera-tarjeta', '');
             const codigo = '#' + String(tarea.id).padStart(2, '0') + (tarea.version > 1 ? ' · v' + tarea.version : '');
-            cabecera.append(textoElemento('span', 'tarjeta-codigo', codigo));
+            const izqCab = textoElemento('div', 'tarjeta-acciones-izq', '');
+            izqCab.append(textoElemento('span', 'tarjeta-codigo', codigo));
+            if (tarea.claseServicio === 'urgente') {
+                izqCab.append(textoElemento('span', 'tarjeta-clase-texto', '· Urgente'));
+            } else if (tarea.claseServicio === 'fecha_fija') {
+                izqCab.append(textoElemento('span', 'tarjeta-clase-texto fecha-fija', '· Fecha fija'));
+            }
+            cabecera.append(izqCab);
 
             if ((config.transiciones[tarea.estado] || []).length && !ocupadas.has(tarea.id)) {
                 prepararArrastre(tarjeta, tarea);
@@ -128,6 +175,13 @@ function dibujarTablero() {
 
             tarjeta.append(textoElemento('h3', '', tarea.titulo));
 
+            if (tarea.estado === 'suspendido' && tarea.motivoBloqueo) {
+                tarjeta.append(textoElemento('p', 'tarjeta-motivo', 'Bloqueo: ' + tarea.motivoBloqueo));
+            }
+            if (tarea.estado === 'hecho' && typeof tarea.leadTimeMinutos === 'number') {
+                tarjeta.append(textoElemento('p', 'tarjeta-leadtime', 'Lead Time: ' + tarea.leadTimeMinutos.toFixed(2) + ' min'));
+            }
+
             const pieMeta = textoElemento('div', 'tarjeta-pie-meta', '');
             const personas = textoElemento('div', 'tarjeta-personas', '');
             const responsable = tarea.movidaPor || tarea.creador || '?';
@@ -144,17 +198,16 @@ function dibujarTablero() {
             const fechaReferencia = tarea.version > 1 ? tarea.actualizadaEn : tarea.creadaEn;
             const fecha = textoElemento('time', 'tarjeta-fecha', formatoFechaCorta.format(new Date(fechaReferencia)));
             fecha.dateTime = fechaReferencia;
-            fecha.title = tarea.version > 1
-                ? 'Actualizada: ' + formatoFechaCorta.format(new Date(tarea.actualizadaEn))
-                : 'Creada: ' + formatoFechaCorta.format(new Date(tarea.creadaEn));
-
             pieMeta.append(personas, fecha);
             tarjeta.append(pieMeta);
 
             const acciones = textoElemento('div', 'tarjeta-acciones', '');
+            const izqAcc = textoElemento('div', 'tarjeta-acciones-izq', '');
+            const derAcc = textoElemento('div', 'tarjeta-acciones-der', '');
+
             for (const destino of config.transiciones[tarea.estado] || []) {
                 const boton = document.createElement('button');
-                boton.className = 'accion-mover';
+                boton.className = 'accion-mover' + (destino === 'suspendido' ? ' accion-suspender' : '');
                 boton.type = 'button';
                 boton.dataset.accion = 'mover-' + destino;
                 boton.disabled = ocupadas.has(tarea.id);
@@ -163,9 +216,31 @@ function dibujarTablero() {
                     crearSvg('0 0 16 16', ['M3.5 8h9', 'M9 4.5L12.5 8 9 11.5'], 1.9)
                 );
                 boton.setAttribute('aria-label', 'Pasar a ' + config.columnas[destino]);
-                boton.addEventListener('click', () => moverTarea(tarea, destino));
-                acciones.append(boton);
+                boton.addEventListener('click', () => solicitarMovimiento(tarea, destino));
+                izqAcc.append(boton);
             }
+
+            const btnHistorial = document.createElement('button');
+            btnHistorial.className = 'accion-icono';
+            btnHistorial.type = 'button';
+            btnHistorial.dataset.accion = 'historial';
+            btnHistorial.title = 'Ver historial de movimientos';
+            btnHistorial.setAttribute('aria-label', 'Ver historial de la tarea ' + tarea.id);
+            btnHistorial.append(crearSvg('0 0 20 20', ['M10 5v5l3 2', 'M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14z'], 1.7));
+            btnHistorial.addEventListener('click', () => abrirHistorial(tarea));
+            derAcc.append(btnHistorial);
+
+            const btnEditar = document.createElement('button');
+            btnEditar.className = 'accion-icono';
+            btnEditar.type = 'button';
+            btnEditar.dataset.accion = 'editar';
+            btnEditar.disabled = ocupadas.has(tarea.id);
+            btnEditar.title = 'Editar título';
+            btnEditar.setAttribute('aria-label', 'Editar título de la tarea ' + tarea.id);
+            btnEditar.append(crearSvg('0 0 20 20', ['M13.5 3.5l3 3-9 9H4.5v-3l9-9z'], 1.7));
+            btnEditar.addEventListener('click', () => abrirEditar(tarea));
+            derAcc.append(btnEditar);
+
             if (config.eliminables.includes(tarea.estado)) {
                 const boton = document.createElement('button');
                 boton.className = 'accion-eliminar';
@@ -176,9 +251,11 @@ function dibujarTablero() {
                 boton.title = 'Eliminar';
                 boton.append(crearSvg('0 0 20 20', ['M4.5 6h11', 'M8 6V4.5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1V6', 'M6.5 6l.7 9.2a1.2 1.2 0 0 0 1.2 1.1h3.2a1.2 1.2 0 0 0 1.2-1.1L13.5 6'], 1.7));
                 boton.addEventListener('click', () => operar(tarea, 'DELETE', '/tareas/' + tarea.id));
-                acciones.append(boton);
+                derAcc.append(boton);
             }
-            if (acciones.childElementCount) tarjeta.append(acciones);
+
+            acciones.append(izqAcc, derAcc);
+            tarjeta.append(acciones);
             contenedor.append(tarjeta);
         }
 
@@ -204,6 +281,7 @@ function dibujarTablero() {
 function recibirTarea(tarea) {
     const anterior = tareas.get(tarea.id);
     if (eliminadas.has(tarea.id) || (anterior && anterior.version >= tarea.version)) return false;
+    if (filtroActual === 'mias' && Sesion.usuario()?.id && tarea.creadorId !== Sesion.usuario().id) return false;
     tareas.set(tarea.id, tarea);
     dibujarTablero();
     if (!arrastre) document.querySelector('.tarjeta[data-id="' + tarea.id + '"]')?.classList.add('actualizada');
@@ -216,8 +294,18 @@ function quitarTarea(tareaId) {
     dibujarTablero();
 }
 
-function moverTarea(tarea, destino) {
-    return operar(tarea, 'PATCH', '/tareas/' + tarea.id + '/mover', { estado: destino, version: tarea.version });
+function solicitarMovimiento(tarea, destino) {
+    if (destino === 'suspendido') {
+        abrirSuspender(tarea);
+        return;
+    }
+    moverTarea(tarea, destino);
+}
+
+function moverTarea(tarea, destino, motivo = null) {
+    const payload = { estado: destino, version: tarea.version };
+    if (motivo !== null) payload.motivo = motivo;
+    return operar(tarea, 'PATCH', '/tareas/' + tarea.id + '/mover', payload);
 }
 
 function destinoPermitido(destino) {
@@ -304,7 +392,7 @@ function prepararArrastre(tarjeta, tarea) {
         const permitido = destinoPermitido(destino);
         const tareaArrastrada = arrastre;
         terminarArrastre();
-        if (permitido) moverTarea(tareaArrastrada, destino);
+        if (permitido) solicitarMovimiento(tareaArrastrada, destino);
     });
 
     function cancelar() {
@@ -317,8 +405,99 @@ function prepararArrastre(tarjeta, tarea) {
     tarjeta.addEventListener('lostpointercapture', cancelar);
 }
 
+// Modales (Suspender, Editar, Historial)
+function cerrarModales() {
+    modalSuspender.hidden = true;
+    modalEditar.hidden = true;
+    modalHistorial.hidden = true;
+    tareaPendienteSuspender = null;
+    tareaPendienteEditar = null;
+}
+
+function abrirSuspender(tarea) {
+    tareaPendienteSuspender = tarea;
+    suspenderNombre.textContent = `«${tarea.titulo}»`;
+    motivoInput.value = '';
+    modalSuspender.hidden = false;
+    setTimeout(() => motivoInput.focus(), 60);
+}
+
+function abrirEditar(tarea) {
+    tareaPendienteEditar = tarea;
+    editarTituloInput.value = tarea.titulo;
+    modalEditar.hidden = false;
+    setTimeout(() => editarTituloInput.focus(), 60);
+}
+
+async function abrirHistorial(tarea) {
+    historialNombre.textContent = `#${String(tarea.id).padStart(2, '0')} · ${tarea.titulo}`;
+    listaHistorial.replaceChildren(textoElemento('li', 'hito-vacio', 'Cargando historial…'));
+    modalHistorial.hidden = false;
+    try {
+        const datos = await Sesion.pedir('GET', `/tareas/${tarea.id}/movimientos`);
+        listaHistorial.replaceChildren();
+        if (!datos.movimientos.length) {
+            listaHistorial.append(textoElemento('li', 'hito-vacio', 'Sin movimientos registrados todavía.'));
+            return;
+        }
+        for (const mov of datos.movimientos) {
+            const item = document.createElement('li');
+            const texto = textoElemento('span', 'hito-texto', '');
+            const nombreAnterior = config.columnas[mov.estadoAnterior] || mov.estadoAnterior;
+            const nombreNuevo = config.columnas[mov.estadoNuevo] || mov.estadoNuevo;
+            const autor = document.createElement('strong');
+            autor.textContent = mov.usuario;
+            texto.append(autor, document.createTextNode(` · ${nombreAnterior} → ${nombreNuevo}`));
+            const fecha = textoElemento('span', 'hito-fecha', formatoFechaCorta.format(new Date(mov.creadoEn)));
+            item.append(textoElemento('span', 'hito-punto', ''), texto, fecha);
+            listaHistorial.append(item);
+        }
+    } catch (error) {
+        cerrarModales();
+        Notificaciones.error(error.message);
+    }
+}
+
+document.querySelectorAll('[data-cerrar-modal]').forEach(btn => btn.addEventListener('click', cerrarModales));
+[modalSuspender, modalEditar, modalHistorial].forEach(modal => {
+    modal?.addEventListener('click', evento => {
+        if (evento.target === modal) cerrarModales();
+    });
+});
+
+formSuspender?.addEventListener('submit', async evento => {
+    evento.preventDefault();
+    if (!tareaPendienteSuspender) return;
+    const tarea = tareaPendienteSuspender;
+    const motivo = motivoInput.value.trim();
+    if (!motivo) {
+        Notificaciones.error('Escribe el motivo del bloqueo.');
+        motivoInput.focus();
+        return;
+    }
+    cerrarModales();
+    await moverTarea(tarea, 'suspendido', motivo);
+});
+
+formEditar?.addEventListener('submit', async evento => {
+    evento.preventDefault();
+    if (!tareaPendienteEditar) return;
+    const tarea = tareaPendienteEditar;
+    const nuevoTitulo = editarTituloInput.value.trim();
+    if (!nuevoTitulo) {
+        Notificaciones.error('Escribe un título válido.');
+        editarTituloInput.focus();
+        return;
+    }
+    cerrarModales();
+    await operar(tarea, 'PATCH', '/tareas/' + tarea.id, { titulo: nuevoTitulo, version: tarea.version });
+});
+
 document.addEventListener('keydown', evento => {
-    if (evento.key === 'Escape') terminarArrastre();
+    if (evento.key === 'Escape') {
+        terminarArrastre();
+        cerrarModales();
+    }
 });
 
 async function operar(tarea, metodo, ruta, datos = {}) {
@@ -330,7 +509,9 @@ async function operar(tarea, metodo, ruta, datos = {}) {
         if (metodo === 'DELETE') quitarTarea(tarea.id);
         else recibirTarea(resultado.tarea);
         if (resultado.aviso) Notificaciones.aviso(resultado.aviso, { accion: recargar });
-        else Notificaciones.exito(metodo === 'DELETE' ? 'Tarjeta eliminada.' : 'Tarjeta comprometida: ahora está en Por hacer.');
+        else if (metodo === 'DELETE') Notificaciones.exito('Tarjeta eliminada.');
+        else if (ruta.endsWith('/mover')) Notificaciones.exito('Tarjeta movida a ' + (config.columnas[datos.estado] || datos.estado) + '.');
+        else Notificaciones.exito('Título actualizado.');
     } catch (error) {
         Notificaciones.error(error.message, { accion: recargar });
     } finally {
@@ -352,13 +533,17 @@ formulario.addEventListener('submit', async evento => {
     boton.disabled = true;
     if (etiqueta) etiqueta.textContent = 'Guardando…';
     try {
-        const datos = { titulo: titulo.value.trim() };
+        const datos = {
+            titulo: titulo.value.trim(),
+            claseServicio: claseServicio?.value || 'estandar',
+        };
         if (creadaEn.value) {
             datos.creadaEn = creadaEn.value + 'T00:00:00-05:00';
         }
         const resultado = await Sesion.pedir('POST', '/tareas', datos);
         titulo.value = '';
         creadaEn.value = '';
+        if (claseServicio) claseServicio.value = 'estandar';
         recibirTarea(resultado.tarea);
         if (resultado.aviso) Notificaciones.aviso(resultado.aviso, { accion: recargar });
         else Notificaciones.exito('Tarjeta creada.');
@@ -369,6 +554,17 @@ formulario.addEventListener('submit', async evento => {
         boton.disabled = false;
         if (etiqueta) etiqueta.textContent = 'Crear tarjeta';
     }
+});
+
+// Filtro Todas / Mis tarjetas (respaldado por GET /api/tareas y GET /api/mis-tareas)
+document.querySelectorAll('.filtro-btn[data-filtro]').forEach(boton => {
+    boton.addEventListener('click', async () => {
+        const nuevoFiltro = boton.dataset.filtro;
+        if (nuevoFiltro === filtroActual) return;
+        filtroActual = nuevoFiltro;
+        document.querySelectorAll('.filtro-btn').forEach(b => b.classList.toggle('activo', b === boton));
+        await cargarTablero(true);
+    });
 });
 
 // Indicador deslizante fluido del rail lateral
@@ -408,7 +604,7 @@ document.querySelectorAll('.rail-item[data-nav]').forEach(boton => {
         if (accion === 'recargar') {
             boton.classList.add('girando');
             setTimeout(() => boton.classList.remove('girando'), 680);
-            await cargarTablero();
+            await cargarTablero(true);
             Notificaciones.exito('Tablero sincronizado.');
             return;
         }
@@ -428,19 +624,26 @@ document.querySelectorAll('.rail-item[data-nav]').forEach(boton => {
     });
 });
 
-// Posicionar indicador inicial del rail
 moverIndicadorRail(document.querySelector('.rail-item.activo'));
 
-async function cargarTablero() {
+let solicitudCargaId = 0;
+async function cargarTablero(reemplazar = false) {
+    const idActual = ++solicitudCargaId;
     try {
-        const resultado = await Sesion.pedir('GET', '/tareas');
+        const ruta = filtroActual === 'mias' ? '/mis-tareas' : '/tareas';
+        const resultado = await Sesion.pedir('GET', ruta);
+        if (idActual !== solicitudCargaId) return;
+        if (reemplazar) {
+            tareas.clear();
+            eliminadas.clear();
+        }
         for (const tarea of resultado.tareas) {
             const actual = tareas.get(tarea.id);
             if (!eliminadas.has(tarea.id) && (!actual || actual.version < tarea.version)) tareas.set(tarea.id, tarea);
         }
         dibujarTablero();
     } catch (error) {
-        Notificaciones.error(error.message, { accion: recargar });
+        if (idActual === solicitudCargaId) Notificaciones.error(error.message, { accion: recargar });
     }
 }
 
@@ -454,9 +657,16 @@ canal?.listen('TareaCreada', ({ tarea }) => {
             Notificaciones.flotante(Notificaciones.accion(tarea.movidaPor, 'movió', tarea.titulo, 'a ' + config.columnas[tarea.estado]));
         }
     })
+    .listen('TareaActualizada', ({ tarea, editadaPor }) => {
+        if (recibirTarea(tarea)) {
+            Notificaciones.flotante(Notificaciones.accion(editadaPor, 'editó', tarea.titulo));
+        }
+    })
     .listen('TareaEliminada', ({ tareaId, eliminadaPor }) => {
         const tarea = tareas.get(tareaId);
         if (!tarea) return;
         quitarTarea(tareaId);
-        Notificaciones.flotante(Notificaciones.accion(eliminadaPor, 'eliminó', tarea.titulo));
+        if (eliminadaPor) {
+            Notificaciones.flotante(Notificaciones.accion(eliminadaPor, 'eliminó', tarea.titulo));
+        }
     });

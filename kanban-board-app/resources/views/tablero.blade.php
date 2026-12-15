@@ -58,7 +58,7 @@
                         </p>
                     </div>
                     <h1>Tablero del equipo <em class="acento-serif">siempre en flujo</em></h1>
-                    <p class="hero-subtitulo">De la idea al compromiso, una tarjeta a la vez. Cada cambio se refleja al instante.</p>
+                    <p class="hero-subtitulo">De la idea al compromiso y la entrega. Límite WIP, historial auditable y sincronización en vivo.</p>
                 </div>
                 <div class="hero-accion-wrap">
                     <button class="boton-coral" type="button" id="ir-nueva-tarea">
@@ -77,20 +77,22 @@
                     <span class="pulso-eyebrow">Flujo actual</span>
                     <div class="pulso-cifra-wrap">
                         <span class="metrica-numero" id="metrica-total">00</span>
-                        <span class="metrica-unidad">tarjetas</span>
+                        <span class="metrica-unidad">activas</span>
                     </div>
                 </div>
                 <div class="barra-segmentos" id="barra-segmentos" aria-hidden="true"></div>
-                <div class="pulso-desglose">
-                    <div class="pulso-celda">
-                        <span class="pulso-punto punto-coral" aria-hidden="true"></span>
-                        <span class="pulso-valor" id="metrica-creado">00</span>
-                        <span class="pulso-nombre">Creado</span>
+                <div class="pulso-desglose pulso-desglose-3">
+                    <div class="pulso-celda" id="celda-wip">
+                        <span class="pulso-valor" id="metrica-wip">0/{{ $limiteWip }}</span>
+                        <span class="pulso-nombre">WIP</span>
                     </div>
                     <div class="pulso-celda">
-                        <span class="pulso-punto punto-azul" aria-hidden="true"></span>
-                        <span class="pulso-valor" id="metrica-por-hacer">00</span>
-                        <span class="pulso-nombre">Por hacer</span>
+                        <span class="pulso-valor" id="metrica-hecho">00</span>
+                        <span class="pulso-nombre">Hecho</span>
+                    </div>
+                    <div class="pulso-celda">
+                        <span class="pulso-valor" id="metrica-leadtime">—</span>
+                        <span class="pulso-nombre">Lead Time</span>
                     </div>
                 </div>
             </aside>
@@ -107,6 +109,14 @@
                 <input id="titulo" name="titulo" maxlength="100" required placeholder="Escribe una nueva tarea para el equipo…" autocomplete="off" aria-describedby="ayuda-arrastre">
             </div>
             <div class="creacion-separador" aria-hidden="true"></div>
+            <div class="creacion-clase-wrap">
+                <label for="clase-servicio" class="sr-only">Clase de servicio</label>
+                <select id="clase-servicio" name="claseServicio" title="Clase de servicio">
+                    @foreach ($clasesServicio as $clave => $etiqueta)
+                        <option value="{{ $clave }}">{{ $etiqueta }}</option>
+                    @endforeach
+                </select>
+            </div>
             <div class="creacion-fecha-wrap">
                 <label for="creada-en" class="sr-only">Fecha de creación opcional</label>
                 <input id="creada-en" name="creadaEn" type="date" title="Fecha de creación opcional (si la dejas vacía se usa hoy)">
@@ -123,15 +133,21 @@
 
         <div class="barra-guia">
             <p class="politica" id="ayuda-arrastre">
-                Arrastra tarjetas de <strong>Creado</strong> hacia <strong>Por hacer</strong> o usa el paso rápido en cada tarjeta.
+                Arrastra tarjetas entre columnas permitidas o usa las acciones rápidas. Límite WIP en <strong>En progreso</strong>: {{ $limiteWip }} (salvo <strong>Urgente</strong>).
             </p>
-            <div class="controles-scroll" aria-label="Desplazar columnas">
-                <button type="button" class="boton-scroll" id="scroll-izq" aria-label="Desplazar columnas a la izquierda">
-                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 5l-5 5 5 5"/></svg>
-                </button>
-                <button type="button" class="boton-scroll" id="scroll-der" aria-label="Desplazar columnas a la derecha">
-                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 5l5 5-5 5"/></svg>
-                </button>
+            <div class="controles-tablero-der">
+                <div class="filtro-vista" role="group" aria-label="Filtrar tarjetas">
+                    <button type="button" class="filtro-btn activo" data-filtro="todas">Todas</button>
+                    <button type="button" class="filtro-btn" data-filtro="mias">Mis tarjetas</button>
+                </div>
+                <div class="controles-scroll" aria-label="Desplazar columnas">
+                    <button type="button" class="boton-scroll" id="scroll-izq" aria-label="Desplazar columnas a la izquierda">
+                        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 5l-5 5 5 5"/></svg>
+                    </button>
+                    <button type="button" class="boton-scroll" id="scroll-der" aria-label="Desplazar columnas a la derecha">
+                        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 5l5 5-5 5"/></svg>
+                    </button>
+                </div>
             </div>
         </div>
 
@@ -143,15 +159,64 @@
                             <span class="columna-indicador" aria-hidden="true"></span>
                             <h2 id="columna-{{ $estado }}">{{ $nombre }}</h2>
                         </div>
-                        <span class="cantidad" id="cantidad-{{ $estado }}" aria-label="Cantidad de tareas">0</span>
+                        <span class="cantidad" id="cantidad-{{ $estado }}" aria-label="Cantidad de tareas">{{ $estado === 'en_progreso' ? '0/' . $limiteWip : '0' }}</span>
                     </header>
                     <div class="tarjetas" id="tarjetas-{{ $estado }}"></div>
                 </section>
             @endforeach
         </section>
 
-        <p class="pie-tablero">Orden cronológico por fecha de creación.</p>
+        <p class="pie-tablero">Orden cronológico por fecha de creación · Las tareas en Hecho se archivan automáticamente tras el tiempo configurado.</p>
     </main>
+</div>
+
+{{-- Modales minimalistas (Suspender, Editar e Historial ACID) --}}
+<div class="modal-fondo" id="modal-suspender" hidden role="dialog" aria-modal="true" aria-labelledby="titulo-modal-suspender">
+    <div class="modal-caja">
+        <div class="modal-cabecera">
+            <h2 id="titulo-modal-suspender">Suspender tarjeta</h2>
+            <button type="button" class="modal-cerrar" data-cerrar-modal aria-label="Cerrar">×</button>
+        </div>
+        <p class="modal-subtitulo" id="suspender-nombre-tarea"></p>
+        <form id="form-suspender" class="modal-form">
+            <label for="motivo-bloqueo" class="sr-only">Motivo del bloqueo</label>
+            <textarea id="motivo-bloqueo" rows="3" maxlength="255" required placeholder="Describe brevemente el impedimento o bloqueo…"></textarea>
+            <div class="modal-acciones">
+                <button type="button" class="boton-secundario" data-cerrar-modal>Cancelar</button>
+                <button type="submit" class="boton-crear"><span>Confirmar suspensión</span></button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="modal-fondo" id="modal-editar" hidden role="dialog" aria-modal="true" aria-labelledby="titulo-modal-editar">
+    <div class="modal-caja">
+        <div class="modal-cabecera">
+            <h2 id="titulo-modal-editar">Editar título</h2>
+            <button type="button" class="modal-cerrar" data-cerrar-modal aria-label="Cerrar">×</button>
+        </div>
+        <form id="form-editar" class="modal-form">
+            <label for="editar-titulo" class="sr-only">Nuevo título</label>
+            <input id="editar-titulo" type="text" maxlength="100" required autocomplete="off">
+            <div class="modal-acciones">
+                <button type="button" class="boton-secundario" data-cerrar-modal>Cancelar</button>
+                <button type="submit" class="boton-crear"><span>Guardar cambios</span></button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="modal-fondo" id="modal-historial" hidden role="dialog" aria-modal="true" aria-labelledby="titulo-modal-historial">
+    <div class="modal-caja modal-historial-caja">
+        <div class="modal-cabecera">
+            <div>
+                <h2 id="titulo-modal-historial">Historial de movimientos</h2>
+                <p class="modal-subtitulo" id="historial-nombre-tarea"></p>
+            </div>
+            <button type="button" class="modal-cerrar" data-cerrar-modal aria-label="Cerrar">×</button>
+        </div>
+        <ol class="linea-tiempo" id="lista-historial"></ol>
+    </div>
 </div>
 @endsection
 @push('scripts')
@@ -160,6 +225,8 @@
         'columnas' => $columnas,
         'transiciones' => $transiciones,
         'eliminables' => $eliminables,
+        'clasesServicio' => $clasesServicio,
+        'limiteWip' => $limiteWip,
         'key' => config('broadcasting.connections.reverb.key'),
         'host' => config('kanban.websocket_host') ?: request()->getHost(),
         'port' => config('kanban.websocket_port'),
