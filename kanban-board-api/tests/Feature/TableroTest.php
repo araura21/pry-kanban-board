@@ -5,8 +5,18 @@ namespace Tests\Feature;
 use App\Events\TareaCreada;
 use App\Events\TareaEliminada;
 use App\Events\TareaMovida;
+use App\Exceptions\ColumnaInexistenteException;
+use App\Exceptions\CredencialesInvalidasException;
+use App\Exceptions\ReglaTableroException;
+use App\Exceptions\TareaNoEliminableException;
+use App\Exceptions\TareaNoEncontradaException;
+use App\Exceptions\TituloInvalidoException;
+use App\Exceptions\TransicionNoPermitidaException;
+use App\Exceptions\UsuarioNoEncontradoException;
+use App\Exceptions\VersionDesactualizadaException;
 use App\Models\Tarea;
 use App\Models\User;
+use App\Services\AuthService;
 use App\Services\TareaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -248,7 +258,7 @@ class TableroTest extends TestCase
         $this->patchJson($ruta, ['estado' => 'por_hacer', 'version' => 1])->assertOk();
         $antes = $tarea->fresh()->getAttributes();
         $this->patchJson($ruta, ['estado' => 'por_hacer', 'version' => 1])
-            ->assertUnprocessable()->assertJsonPath('error', 'La tarea cambió mientras la movías. Recarga el tablero.');
+            ->assertConflict()->assertJsonPath('error', 'La tarea cambió mientras la movías. Recarga el tablero.');
         $this->assertSame($antes, $tarea->fresh()->getAttributes());
     }
 
@@ -314,8 +324,38 @@ class TableroTest extends TestCase
     public function test_tarjetas_que_ya_no_existen_devuelven_un_rechazo_claro(): void
     {
         $this->actingAs(User::factory()->create(), 'api');
-        $this->deleteJson('/api/tareas/999999')->assertUnprocessable();
-        $this->patchJson('/api/tareas/999999/mover', ['estado' => 'por_hacer', 'version' => 1])->assertUnprocessable();
+        $this->deleteJson('/api/tareas/999999')->assertNotFound();
+        $this->patchJson('/api/tareas/999999/mover', ['estado' => 'por_hacer', 'version' => 1])->assertNotFound();
+    }
+
+    public function test_el_servicio_lanza_excepciones_especificas_por_cada_regla(): void
+    {
+        $usuario = User::factory()->create();
+        $tarea = Tarea::factory()->create(['user_id' => $usuario->id]);
+        $enProgreso = Tarea::factory()->create(['user_id' => $usuario->id, 'estado' => 'en_progreso']);
+        $servicio = app(TareaService::class);
+        $auth = app(AuthService::class);
+
+        $casos = [
+            [TituloInvalidoException::class, 422, fn () => $servicio->crear($usuario->id, '   ')],
+            [UsuarioNoEncontradoException::class, 422, fn () => $servicio->crear(999999, 'Valida')],
+            [ColumnaInexistenteException::class, 422, fn () => $servicio->mover($tarea->id, 'inventada', $usuario->id, 1)],
+            [TareaNoEncontradaException::class, 404, fn () => $servicio->mover(999999, 'por_hacer', $usuario->id, 1)],
+            [VersionDesactualizadaException::class, 409, fn () => $servicio->mover($tarea->id, 'por_hacer', $usuario->id, 99)],
+            [TransicionNoPermitidaException::class, 422, fn () => $servicio->mover($tarea->id, 'hecho', $usuario->id, 1)],
+            [TareaNoEliminableException::class, 422, fn () => $servicio->eliminar($enProgreso->id, $usuario->id)],
+            [CredencialesInvalidasException::class, 401, fn () => $auth->entrar('nadie@kanban.test', 'incorrecta')],
+        ];
+
+        foreach ($casos as [$clase, $codigoHttp, $accion]) {
+            try {
+                $accion();
+                $this->fail("Se esperaba la excepción {$clase}.");
+            } catch (ReglaTableroException $error) {
+                $this->assertInstanceOf($clase, $error);
+                $this->assertSame($codigoHttp, $error->codigoHttp());
+            }
+        }
     }
 
     public function test_canal_privado_solo_autoriza_tablero_a_usuarios_autenticados(): void

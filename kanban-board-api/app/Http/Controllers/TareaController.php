@@ -23,7 +23,7 @@ class TareaController extends Controller
         try {
             return response()->json($servicio->crear(auth('api')->user()->id, $datos['titulo'], $datos['creadaEn'] ?? null), 201);
         } catch (ReglaTableroException $error) {
-            return response()->json(['error' => $error->getMessage()], 422);
+            return response()->json(['error' => $error->getMessage()], $error->codigoHttp());
         }
     }
 
@@ -32,7 +32,7 @@ class TareaController extends Controller
         try {
             return response()->json($servicio->eliminar($tarea, auth('api')->user()->id));
         } catch (ReglaTableroException $error) {
-            return response()->json(['error' => $error->getMessage()], 422);
+            return response()->json(['error' => $error->getMessage()], $error->codigoHttp());
         }
     }
 
@@ -45,7 +45,7 @@ class TareaController extends Controller
         try {
             return response()->json($servicio->mover($tarea, $datos['estado'], auth('api')->user()->id, (int) $datos['version']));
         } catch (ReglaTableroException $error) {
-            return response()->json(['error' => $error->getMessage()], 422);
+            return response()->json(['error' => $error->getMessage()], $error->codigoHttp());
         }
     }
 }
