@@ -58,6 +58,12 @@ return [
             'ignore_exceptions' => false,
         ],
 
+        'tablero' => [
+            'driver' => 'single',
+            'path' => storage_path('logs/tablero.log'),
+            'level' => 'info',
+        ],
+
         'single' => [
             'driver' => 'single',
             'path' => storage_path('logs/laravel.log'),
