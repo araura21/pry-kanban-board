@@ -20,6 +20,7 @@ Route::middleware('auth:api')->group(function () {
     Route::post('/logout', [AuthController::class, 'salir']);
     Route::post('/refresh', [AuthController::class, 'refrescar']);
     Route::get('/tareas', [TareaController::class, 'listar']);
+    Route::get('/tareas/archivadas', [TareaController::class, 'archivadas']);
     Route::get('/mis-tareas', [TareaController::class, 'misTareas']);
     Route::post('/tareas', [TareaController::class, 'crear']);
     Route::patch('/tareas/{tarea}', [TareaController::class, 'editar'])->whereNumber('tarea');

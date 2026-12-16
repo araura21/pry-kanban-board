@@ -2,12 +2,14 @@
 
 const config = window.tableroConfig;
 const tareas = new Map();
+const archivadas = new Map();
 const eliminadas = new Set();
 const ocupadas = new Set();
 const formulario = document.getElementById('crear-tarea');
 const titulo = document.getElementById('titulo');
 const claseServicio = document.getElementById('clase-servicio');
-const creadaEn = document.getElementById('creada-en');
+const campoFechaLimite = document.getElementById('campo-fecha-limite');
+const fechaLimite = document.getElementById('fecha-limite');
 const tableroScroll = document.getElementById('tablero-scroll');
 
 const modalSuspender = document.getElementById('modal-suspender');
@@ -27,6 +29,10 @@ let arrastre = null;
 let fantasma = null;
 let primeraCarga = true;
 let filtroActual = 'todas';
+let vistaActual = 'tablero';
+const ARCHIVADAS_POR_PAGINA = 3;
+const TARJETAS_VISIBLES = 2;
+let paginaArchivadas = 1;
 let tareaPendienteSuspender = null;
 let tareaPendienteEditar = null;
 
@@ -36,6 +42,12 @@ const formatoFechaCorta = new Intl.DateTimeFormat('es-EC', {
     hour: '2-digit', minute: '2-digit', hour12: false,
 });
 
+const formatoDia = new Intl.DateTimeFormat('es-EC', { timeZone: 'America/Guayaquil', day: 'numeric', month: 'short' });
+const formatoIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Guayaquil', year: 'numeric', month: '2-digit', day: '2-digit' });
+
+/** Día actual en Ecuador, como AAAA-MM-DD. */
+const hoy = () => formatoIso.format(new Date());
+
 const recargar = Notificaciones.recargar('Recargar tablero');
 
 function textoElemento(etiqueta, clase, texto) {
@@ -43,6 +55,13 @@ function textoElemento(etiqueta, clase, texto) {
     elemento.className = clase;
     elemento.textContent = texto;
     return elemento;
+}
+
+/** Muestra los minutos en la unidad más fácil de leer: minutos, horas o días. */
+function formatoDuracion(minutos) {
+    if (minutos < 60) return minutos.toFixed(1) + ' min';
+    if (minutos < 1440) return (minutos / 60).toFixed(1) + ' h';
+    return (minutos / 1440).toFixed(1) + ' días';
 }
 
 function crearSvg(viewBox, trazos, anchoTrazo = 1.9) {
@@ -75,10 +94,12 @@ function actualizarMetricas(ordenadas) {
     const enCreado = ordenadas.filter(t => t.estado === 'creado').length;
     const enPorHacer = ordenadas.filter(t => t.estado === 'por_hacer').length;
     const enProgreso = ordenadas.filter(t => t.estado === 'en_progreso').length;
-    const entregadas = ordenadas.filter(t => t.estado === 'hecho');
+    const enHecho = ordenadas.filter(t => t.estado === 'hecho');
+    // Lo entregado incluye lo archivado: archivar no debe bajar el contador.
+    const entregadas = [...enHecho, ...[...archivadas.values()].filter(esDelFiltro)];
     const conLead = entregadas.filter(t => typeof t.leadTimeMinutos === 'number');
     const promedioLead = conLead.length
-        ? (conLead.reduce((acc, t) => acc + t.leadTimeMinutos, 0) / conLead.length).toFixed(1) + ' min'
+        ? formatoDuracion(conLead.reduce((acc, t) => acc + t.leadTimeMinutos, 0) / conLead.length)
         : '—';
 
     totalEl.textContent = String(total).padStart(2, '0');
@@ -89,7 +110,7 @@ function actualizarMetricas(ordenadas) {
 
     const totalSegmentos = 22;
     const proporciones = [
-        ['activo-hecho', entregadas.length],
+        ['activo-hecho', enHecho.length],
         ['activo-progreso', enProgreso],
         ['activo-compromiso', enPorHacer],
         ['activo-creado', enCreado],
@@ -108,6 +129,86 @@ function actualizarMetricas(ordenadas) {
     }
 }
 
+function esDelFiltro(tarea) {
+    const usuarioId = Sesion.usuario()?.id;
+    return filtroActual !== 'mias' || !usuarioId || tarea.creadorId === usuarioId;
+}
+
+function crearBotonHistorial(tarea) {
+    const boton = document.createElement('button');
+    boton.className = 'accion-icono';
+    boton.type = 'button';
+    boton.dataset.accion = 'historial';
+    boton.title = 'Ver historial de movimientos';
+    boton.setAttribute('aria-label', 'Ver historial de la tarea ' + tarea.id);
+    boton.append(crearSvg('0 0 20 20', ['M10 5v5l3 2', 'M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14z'], 1.7));
+    boton.addEventListener('click', () => abrirHistorial(tarea));
+    return boton;
+}
+
+/** Botones Anterior, números y Siguiente. Muestra hasta cinco números alrededor de la página actual. */
+function dibujarPaginacion(totalPaginas) {
+    const contenedor = document.getElementById('paginacion-archivadas');
+    const teniaFoco = contenedor.contains(document.activeElement);
+    contenedor.hidden = totalPaginas <= 1;
+    contenedor.replaceChildren();
+
+    const agregar = (texto, pagina, etiqueta) => {
+        const boton = textoElemento('button', 'pagina-btn', texto);
+        boton.type = 'button';
+        boton.setAttribute('aria-label', etiqueta);
+        boton.disabled = pagina < 1 || pagina > totalPaginas;
+        boton.addEventListener('click', () => {
+            paginaArchivadas = pagina;
+            dibujarArchivadas();
+        });
+        contenedor.append(boton);
+        return boton;
+    };
+
+    agregar('‹ Anterior', paginaArchivadas - 1, 'Página anterior');
+    const primera = Math.max(1, Math.min(paginaArchivadas - 2, totalPaginas - 4));
+    for (let pagina = primera; pagina <= Math.min(totalPaginas, primera + 4); pagina++) {
+        const boton = agregar(String(pagina), pagina, `Página ${pagina} de ${totalPaginas}`);
+        if (pagina === paginaArchivadas) {
+            boton.classList.add('activa');
+            boton.setAttribute('aria-current', 'page');
+            if (teniaFoco) boton.focus({ preventScroll: true });
+        }
+    }
+    agregar('Siguiente ›', paginaArchivadas + 1, 'Página siguiente');
+}
+
+function dibujarArchivadas() {
+    const lista = [...archivadas.values()].sort((a, b) =>
+        b.finalizadaEn.localeCompare(a.finalizadaEn) || b.id - a.id
+    );
+    document.getElementById('cantidad-archivadas').textContent = lista.length;
+    const totalPaginas = Math.max(1, Math.ceil(lista.length / ARCHIVADAS_POR_PAGINA));
+    paginaArchivadas = Math.min(paginaArchivadas, totalPaginas);
+    dibujarPaginacion(totalPaginas);
+    const contenedor = document.getElementById('lista-archivadas');
+    contenedor.replaceChildren();
+    if (!lista.length) {
+        contenedor.append(textoElemento('li', 'vacio', 'Todavía no hay tarjetas archivadas.'));
+        return;
+    }
+    const inicio = (paginaArchivadas - 1) * ARCHIVADAS_POR_PAGINA;
+    for (const tarea of lista.slice(inicio, inicio + ARCHIVADAS_POR_PAGINA)) {
+        const fila = textoElemento('li', 'archivada', '');
+        const datos = textoElemento('div', 'archivada-datos', '');
+        datos.append(
+            textoElemento('h3', '', tarea.titulo),
+            textoElemento('p', 'archivada-meta', `Creada por ${tarea.creador} · Terminada ${formatoFechaCorta.format(new Date(tarea.finalizadaEn))}`)
+        );
+        if (typeof tarea.leadTimeMinutos === 'number') {
+            datos.append(textoElemento('p', 'tarjeta-leadtime', 'Tiempo de entrega: ' + formatoDuracion(tarea.leadTimeMinutos)));
+        }
+        fila.append(datos, crearBotonHistorial(tarea));
+        contenedor.append(fila);
+    }
+}
+
 function dibujarTablero() {
     if (arrastre) return;
     const tarjetaConFoco = document.activeElement?.closest('.tarjeta');
@@ -118,11 +219,13 @@ function dibujarTablero() {
     );
 
     actualizarMetricas(ordenadas);
+    dibujarArchivadas();
 
     let indiceAnimacion = 0;
     for (const estado of Object.keys(config.columnas)) {
         const contenedor = document.getElementById('tarjetas-' + estado);
         const lista = ordenadas.filter(tarea => tarea.estado === estado);
+        const desplazamiento = contenedor.scrollTop;
         contenedor.replaceChildren();
         const contador = document.getElementById('cantidad-' + estado);
         contador.textContent = estado === 'en_progreso'
@@ -175,11 +278,16 @@ function dibujarTablero() {
 
             tarjeta.append(textoElemento('h3', '', tarea.titulo));
 
+            if (tarea.fechaLimite) {
+                const atrasada = tarea.estado !== 'hecho' && tarea.fechaLimite < hoy();
+                const dia = tarea.fechaLimite === hoy() ? 'hoy' : formatoDia.format(new Date(tarea.fechaLimite + 'T12:00:00-05:00'));
+                tarjeta.append(textoElemento('p', 'tarjeta-entrega' + (atrasada ? ' atrasada' : ''), 'Entrega: ' + dia + (atrasada ? ' · Atrasada' : '')));
+            }
             if (tarea.estado === 'suspendido' && tarea.motivoBloqueo) {
                 tarjeta.append(textoElemento('p', 'tarjeta-motivo', 'Bloqueo: ' + tarea.motivoBloqueo));
             }
             if (tarea.estado === 'hecho' && typeof tarea.leadTimeMinutos === 'number') {
-                tarjeta.append(textoElemento('p', 'tarjeta-leadtime', 'Lead Time: ' + tarea.leadTimeMinutos.toFixed(2) + ' min'));
+                tarjeta.append(textoElemento('p', 'tarjeta-leadtime', 'Tiempo de entrega: ' + formatoDuracion(tarea.leadTimeMinutos)));
             }
 
             const pieMeta = textoElemento('div', 'tarjeta-pie-meta', '');
@@ -220,26 +328,20 @@ function dibujarTablero() {
                 izqAcc.append(boton);
             }
 
-            const btnHistorial = document.createElement('button');
-            btnHistorial.className = 'accion-icono';
-            btnHistorial.type = 'button';
-            btnHistorial.dataset.accion = 'historial';
-            btnHistorial.title = 'Ver historial de movimientos';
-            btnHistorial.setAttribute('aria-label', 'Ver historial de la tarea ' + tarea.id);
-            btnHistorial.append(crearSvg('0 0 20 20', ['M10 5v5l3 2', 'M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14z'], 1.7));
-            btnHistorial.addEventListener('click', () => abrirHistorial(tarea));
-            derAcc.append(btnHistorial);
+            derAcc.append(crearBotonHistorial(tarea));
 
-            const btnEditar = document.createElement('button');
-            btnEditar.className = 'accion-icono';
-            btnEditar.type = 'button';
-            btnEditar.dataset.accion = 'editar';
-            btnEditar.disabled = ocupadas.has(tarea.id);
-            btnEditar.title = 'Editar título';
-            btnEditar.setAttribute('aria-label', 'Editar título de la tarea ' + tarea.id);
-            btnEditar.append(crearSvg('0 0 20 20', ['M13.5 3.5l3 3-9 9H4.5v-3l9-9z'], 1.7));
-            btnEditar.addEventListener('click', () => abrirEditar(tarea));
-            derAcc.append(btnEditar);
+            if (config.editables.includes(tarea.estado)) {
+                const btnEditar = document.createElement('button');
+                btnEditar.className = 'accion-icono';
+                btnEditar.type = 'button';
+                btnEditar.dataset.accion = 'editar';
+                btnEditar.disabled = ocupadas.has(tarea.id);
+                btnEditar.title = 'Editar título';
+                btnEditar.setAttribute('aria-label', 'Editar título de la tarea ' + tarea.id);
+                btnEditar.append(crearSvg('0 0 20 20', ['M13.5 3.5l3 3-9 9H4.5v-3l9-9z'], 1.7));
+                btnEditar.addEventListener('click', () => abrirEditar(tarea));
+                derAcc.append(btnEditar);
+            }
 
             if (config.eliminables.includes(tarea.estado)) {
                 const boton = document.createElement('button');
@@ -262,6 +364,8 @@ function dibujarTablero() {
         if (lista.length === 0) {
             contenedor.append(textoElemento('p', 'vacio', estado === 'creado' ? 'Las nuevas ideas empiezan aquí.' : 'Sin tarjetas por ahora.'));
         }
+        limitarAltura(contenedor);
+        contenedor.scrollTop = desplazamiento;
     }
     primeraCarga = false;
 
@@ -278,10 +382,33 @@ function dibujarTablero() {
     }
 }
 
+/** Deja a la vista solo las primeras tarjetas de la columna; las demás se alcanzan con scroll. */
+function limitarAltura(contenedor) {
+    const tarjetas = contenedor.querySelectorAll('.tarjeta');
+    contenedor.style.maxHeight = '';
+    if (tarjetas.length <= TARJETAS_VISIBLES || !contenedor.offsetHeight) return;
+    // Se mide con la barra de scroll ya puesta, porque angosta las tarjetas y puede hacerlas más altas.
+    contenedor.style.maxHeight = '1px';
+    const ultimaVisible = tarjetas[TARJETAS_VISIBLES - 1];
+    const alto = ultimaVisible.offsetTop + ultimaVisible.offsetHeight - contenedor.offsetTop;
+    contenedor.style.maxHeight = (alto + 8) + 'px';
+}
+
+/** Desplaza la columna para que se vea la tarjeta que el usuario acaba de crear o mover. */
+function mostrarTarjeta(tareaId) {
+    const tarjeta = document.querySelector('.tarjeta[data-id="' + tareaId + '"]');
+    const contenedor = tarjeta?.closest('.tarjetas');
+    if (!contenedor) return;
+    const arriba = tarjeta.offsetTop - contenedor.offsetTop;
+    const abajo = arriba + tarjeta.offsetHeight + 8;
+    if (arriba < contenedor.scrollTop) contenedor.scrollTop = arriba;
+    else if (abajo > contenedor.scrollTop + contenedor.clientHeight) contenedor.scrollTop = abajo - contenedor.clientHeight;
+}
+
 function recibirTarea(tarea) {
     const anterior = tareas.get(tarea.id);
     if (eliminadas.has(tarea.id) || (anterior && anterior.version >= tarea.version)) return false;
-    if (filtroActual === 'mias' && Sesion.usuario()?.id && tarea.creadorId !== Sesion.usuario().id) return false;
+    if (!esDelFiltro(tarea)) return false;
     tareas.set(tarea.id, tarea);
     dibujarTablero();
     if (!arrastre) document.querySelector('.tarjeta[data-id="' + tarea.id + '"]')?.classList.add('actualizada');
@@ -356,17 +483,26 @@ function prepararArrastre(tarjeta, tarea) {
         evento.preventDefault();
         if (!arrastre) {
             arrastre = { ...tarea };
-            fantasma = textoElemento('div', 'tarjeta-fantasma', '');
-            fantasma.style.height = tarjeta.offsetHeight + 'px';
-            tarjeta.after(fantasma);
-            tarjeta.classList.add('en-arrastre');
+            // Se arrastra una copia fuera de la columna, para que el scroll no la recorte.
+            const origen = tarjeta.getBoundingClientRect();
+            fantasma = tarjeta.cloneNode(true);
+            fantasma.classList.remove('recien-dibujada', 'actualizada');
+            fantasma.classList.add('en-arrastre');
+            fantasma.removeAttribute('data-id');
+            fantasma.setAttribute('aria-hidden', 'true');
+            Object.assign(fantasma.style, {
+                left: origen.left + 'px', top: origen.top + 'px',
+                width: origen.width + 'px', height: origen.height + 'px',
+            });
+            document.body.append(fantasma);
+            tarjeta.classList.add('origen-arrastre');
             document.body.classList.add('arrastrando');
         }
         const deltaX = evento.clientX - ultimoX;
         ultimoX = evento.clientX;
         const objetivoInclinacion = Math.max(-3.5, Math.min(3.5, deltaX * 0.28));
         inclinacionSuave += (objetivoInclinacion - inclinacionSuave) * 0.35;
-        tarjeta.style.transform = `translate3d(${x}px, ${y}px, 0) scale(1.035) rotate(${inclinacionSuave.toFixed(2)}deg)`;
+        fantasma.style.transform = `translate3d(${x}px, ${y}px, 0) scale(1.035) rotate(${inclinacionSuave.toFixed(2)}deg)`;
 
         if (tableroScroll) {
             const rect = tableroScroll.getBoundingClientRect();
@@ -387,7 +523,6 @@ function prepararArrastre(tarjeta, tarea) {
         if (!inicio) return;
         inicio = null;
         tarjeta.releasePointerCapture(evento.pointerId);
-        tarjeta.style.transform = '';
         const destino = document.elementFromPoint(evento.clientX, evento.clientY)?.closest('.columna')?.dataset.estado;
         const permitido = destinoPermitido(destino);
         const tareaArrastrada = arrastre;
@@ -398,7 +533,6 @@ function prepararArrastre(tarjeta, tarea) {
     function cancelar() {
         if (!inicio) return;
         inicio = null;
-        tarjeta.style.transform = '';
         terminarArrastre();
     }
     tarjeta.addEventListener('pointercancel', cancelar);
@@ -517,8 +651,20 @@ async function operar(tarea, metodo, ruta, datos = {}) {
     } finally {
         ocupadas.delete(tarea.id);
         dibujarTablero();
+        mostrarTarjeta(tarea.id);
     }
 }
+
+/** La fecha límite solo se pide en las tareas de Fecha fija, de hoy en adelante. */
+function actualizarFechaLimite() {
+    const esFechaFija = claseServicio.value === 'fecha_fija';
+    campoFechaLimite.hidden = !esFechaFija;
+    fechaLimite.required = esFechaFija;
+    fechaLimite.min = hoy();
+    if (!esFechaFija) fechaLimite.value = '';
+}
+claseServicio.addEventListener('change', actualizarFechaLimite);
+actualizarFechaLimite();
 
 formulario.addEventListener('submit', async evento => {
     evento.preventDefault();
@@ -537,14 +683,13 @@ formulario.addEventListener('submit', async evento => {
             titulo: titulo.value.trim(),
             claseServicio: claseServicio?.value || 'estandar',
         };
-        if (creadaEn.value) {
-            datos.creadaEn = creadaEn.value + 'T00:00:00-05:00';
-        }
+        if (datos.claseServicio === 'fecha_fija') datos.fechaLimite = fechaLimite.value;
         const resultado = await Sesion.pedir('POST', '/tareas', datos);
         titulo.value = '';
-        creadaEn.value = '';
         if (claseServicio) claseServicio.value = 'estandar';
+        actualizarFechaLimite();
         recibirTarea(resultado.tarea);
+        mostrarTarjeta(resultado.tarea.id);
         if (resultado.aviso) Notificaciones.aviso(resultado.aviso, { accion: recargar });
         else Notificaciones.exito('Tarjeta creada.');
         titulo.focus();
@@ -581,15 +726,32 @@ function enfocarFormulario() {
     setTimeout(() => titulo.focus({ preventScroll: true }), 260);
 }
 
+/** Cambia entre las columnas del tablero y las tarjetas archivadas. */
+function mostrarVista(vista) {
+    vistaActual = vista;
+    document.querySelectorAll('[data-vista]').forEach(zona => { zona.hidden = zona.dataset.vista !== vista; });
+    document.querySelectorAll('.rail-item').forEach(el => {
+        const activo = el.dataset.nav === vista;
+        el.classList.toggle('activo', activo);
+        if (activo) {
+            el.setAttribute('aria-current', 'true');
+            moverIndicadorRail(el);
+        } else {
+            el.removeAttribute('aria-current');
+        }
+    });
+}
+
 document.getElementById('ir-nueva-tarea')?.addEventListener('click', () => {
-    const botonNueva = document.querySelector('.rail-item[data-nav="nueva"]');
-    if (botonNueva) {
-        document.querySelectorAll('.rail-item').forEach(el => el.classList.remove('activo'));
-        botonNueva.classList.add('activo');
-        moverIndicadorRail(botonNueva);
-    }
+    mostrarVista('tablero');
     enfocarFormulario();
 });
+
+// Las flechas solo aparecen cuando las columnas no entran en la pantalla.
+new ResizeObserver(() => {
+    document.getElementById('controles-scroll').hidden = tableroScroll.scrollWidth <= tableroScroll.clientWidth + 1;
+    document.querySelectorAll('.tarjetas').forEach(limitarAltura);
+}).observe(tableroScroll);
 
 document.getElementById('scroll-izq')?.addEventListener('click', () => tableroScroll?.scrollBy({ left: -300, behavior: 'smooth' }));
 document.getElementById('scroll-der')?.addEventListener('click', () => tableroScroll?.scrollBy({ left: 300, behavior: 'smooth' }));
@@ -597,10 +759,6 @@ document.getElementById('scroll-der')?.addEventListener('click', () => tableroSc
 document.querySelectorAll('.rail-item[data-nav]').forEach(boton => {
     boton.addEventListener('click', async () => {
         const accion = boton.dataset.nav;
-        if (accion === 'salir') {
-            Sesion.salir();
-            return;
-        }
         if (accion === 'recargar') {
             boton.classList.add('girando');
             setTimeout(() => boton.classList.remove('girando'), 680);
@@ -608,38 +766,38 @@ document.querySelectorAll('.rail-item[data-nav]').forEach(boton => {
             Notificaciones.exito('Tablero sincronizado.');
             return;
         }
-        document.querySelectorAll('.rail-item').forEach(el => el.classList.remove('activo'));
-        boton.classList.add('activo');
-        moverIndicadorRail(boton);
-        if (accion === 'nueva') {
-            enfocarFormulario();
-        } else if (accion === 'metricas') {
-            const panel = document.getElementById('panel-metricas');
-            panel?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            panel?.classList.add('resaltada');
-            setTimeout(() => panel?.classList.remove('resaltada'), 1200);
-        } else if (accion === 'tablero') {
-            tableroScroll?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (accion === vistaActual) return;
+        mostrarVista(accion);
+        if (accion === 'archivadas') {
+            paginaArchivadas = 1;
+            dibujarArchivadas();
+            document.getElementById('titulo-archivadas').focus({ preventScroll: true });
+            await cargarTablero(true);
         }
     });
 });
 
-moverIndicadorRail(document.querySelector('.rail-item.activo'));
+mostrarVista('tablero');
 
 let solicitudCargaId = 0;
 async function cargarTablero(reemplazar = false) {
     const idActual = ++solicitudCargaId;
     try {
         const ruta = filtroActual === 'mias' ? '/mis-tareas' : '/tareas';
-        const resultado = await Sesion.pedir('GET', ruta);
+        const [resultado, resultadoArchivadas] = await Promise.all([
+            Sesion.pedir('GET', ruta),
+            Sesion.pedir('GET', '/tareas/archivadas'),
+        ]);
         if (idActual !== solicitudCargaId) return;
         if (reemplazar) {
             tareas.clear();
             eliminadas.clear();
+            archivadas.clear();
         }
+        for (const tarea of resultadoArchivadas.tareas) archivadas.set(tarea.id, tarea);
         for (const tarea of resultado.tareas) {
             const actual = tareas.get(tarea.id);
-            if (!eliminadas.has(tarea.id) && (!actual || actual.version < tarea.version)) tareas.set(tarea.id, tarea);
+            if (!eliminadas.has(tarea.id) && !archivadas.has(tarea.id) && (!actual || actual.version < tarea.version)) tareas.set(tarea.id, tarea);
         }
         dibujarTablero();
     } catch (error) {
@@ -665,8 +823,11 @@ canal?.listen('TareaCreada', ({ tarea }) => {
     .listen('TareaEliminada', ({ tareaId, eliminadaPor }) => {
         const tarea = tareas.get(tareaId);
         if (!tarea) return;
+        // Desde Hecho no se puede eliminar: si sale de ahí es porque se archivó.
+        const seArchivo = tarea.estado === 'hecho';
+        if (seArchivo) archivadas.set(tareaId, tarea);
         quitarTarea(tareaId);
-        if (eliminadaPor) {
-            Notificaciones.flotante(Notificaciones.accion(eliminadaPor, 'eliminó', tarea.titulo));
-        }
+        Notificaciones.flotante(seArchivo
+            ? `«${tarea.titulo}» se archivó. Puedes verla en Tarjetas archivadas.`
+            : Notificaciones.accion(eliminadaPor, 'eliminó', tarea.titulo));
     });

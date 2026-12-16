@@ -127,9 +127,11 @@ Todas heredan de `ReglaTableroException` (HTTP `422` por defecto):
 | `VersionDesactualizadaException` | `409` | Versión enviada distinta a la vigente al mover o editar |
 | `TituloInvalidoException` | `422` | Título vacío o superior a 100 caracteres |
 | `ClaseServicioInvalidaException` | `422` | Clase distinta a `estandar`, `urgente` o `fecha_fija` |
+| `FechaLimiteInvalidaException` | `422` | Tarea de `fecha_fija` sin fecha límite o con una fecha pasada |
 | `ColumnaInexistenteException` | `422` | Estado destino no reconocido |
 | `TransicionNoPermitidaException` | `422` | Movimiento fuera de las 5 transiciones habilitadas |
 | `TareaNoEliminableException` | `422` | Intento de eliminar tarjeta en `en_progreso`, `suspendido` o `hecho` |
+| `TareaNoEditableException` | `422` | Intento de editar el título de una tarjeta en `hecho` |
 | `UsuarioNoEncontradoException` | `422` | Usuario inexistente (por ejemplo, desde Artisan) |
 | `LimiteWipAlcanzadoException` | `422` | `en_progreso` alcanzó `KANBAN_LIMITE_WIP` para tarjeta no urgente |
 | `MotivoBloqueoRequeridoException` | `422` | Suspensión sin motivo o con más de 255 caracteres |
@@ -196,8 +198,9 @@ Todas las rutas protegidas exigen `Accept: application/json` y `Authorization: B
 | `POST /api/refresh` | — | `200`: `{"access_token","token_type","expires_in","usuario"}` |
 | `POST /api/logout` | — | `200`: `{"mensaje":"Sesión cerrada correctamente."}` |
 | `GET /api/tareas` | — | `200`: `{"tareas":[...]}` |
+| `GET /api/tareas/archivadas` | — | `200`: `{"tareas":[...]}` |
 | `GET /api/mis-tareas` | — | `200`: `{"usuario":"...","tareas":[...]}` |
-| `POST /api/tareas` | `{"titulo","claseServicio?","creadaEn?"}` | `201`: `{"tarea":{...},"aviso":null}` |
+| `POST /api/tareas` | `{"titulo","claseServicio?","fechaLimite?"}` | `201`: `{"tarea":{...},"aviso":null}` |
 | `PATCH /api/tareas/{id}` | `{"titulo","version"}` | `200`: `{"tarea":{...},"aviso":null}` |
 | `PATCH /api/tareas/{id}/mover` | `{"estado","version","motivo?"}` | `200`: `{"tarea":{...},"aviso":null}` |
 | `DELETE /api/tareas/{id}` | — | `200`: `{"tareaId":1,"aviso":null}` |
@@ -213,6 +216,7 @@ Todas las rutas protegidas exigen `Accept: application/json` y `Authorization: B
   "estado": "hecho",
   "version": 4,
   "claseServicio": "estandar",
+  "fechaLimite": null,
   "motivoBloqueo": null,
   "creadorId": 1,
   "creador": "Ana",
@@ -272,7 +276,7 @@ Ejecución de la suite completa:
 docker compose exec app composer test -- --compact tests/Feature/TableroTest.php
 ```
 
-**Resultado verificado (15/12/2026):** **39 pruebas aprobadas, 298 comprobaciones**, ejecutadas sobre `kanban_testing`. Cubren:
+**Resultado verificado (15/12/2026):** **41 pruebas aprobadas, 316 comprobaciones**, ejecutadas sobre `kanban_testing`. Cubren:
 - Registro, login, hash, perfil `/api/me`, renovación `/api/refresh`, logout e invalidación JWT.
 - Autorización del canal privado `tablero` con Bearer token y rechazo sin token (`401`).
 - Contrato `datosTablero()`, orden inicial, creación con clases de servicio y rechazo de clase/título inválidos.

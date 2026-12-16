@@ -14,6 +14,11 @@ class TareaController extends Controller
         return response()->json(['tareas' => $servicio->listar()]);
     }
 
+    public function archivadas(TareaService $servicio): JsonResponse
+    {
+        return response()->json(['tareas' => $servicio->listarArchivadas()]);
+    }
+
     public function misTareas(TareaService $servicio): JsonResponse
     {
         return response()->json([
@@ -26,16 +31,16 @@ class TareaController extends Controller
     {
         $datos = $request->validate([
             'titulo' => ['required', 'string', 'max:100'],
-            'creadaEn' => ['nullable', 'string', 'date'],
             'claseServicio' => ['nullable', 'string'],
+            'fechaLimite' => ['nullable', 'date_format:Y-m-d'],
         ]);
         try {
             return response()->json(
                 $servicio->crear(
                     auth('api')->user()->id,
                     $datos['titulo'],
-                    $datos['creadaEn'] ?? null,
                     $datos['claseServicio'] ?? 'estandar',
+                    $datos['fechaLimite'] ?? null,
                 ),
                 201,
             );

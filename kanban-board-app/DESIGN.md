@@ -53,7 +53,7 @@ motion:
 La interfaz aplica una estética editorial mate sobre el tablero de cinco columnas: lienzo azul hielo suave (`#e9f0f7`), superficies de cerámica blanca (`#ffffff`), bloques oscuros en azul marino profundo (`#102036`) para el rail de navegación y el panel hero, y acentos en azul cobalto (`#2d68bc`) y coral cálido (`#f09d7a`). Las pantallas de acceso, registro y tablero comparten la misma identidad visual.
 
 **Características clave:**
-- Rail lateral vertical en azul marino con indicador animado y accesos rápidos (`Tablero`, `Nueva tarea`, `Pulso`, `Sincronizar`, `Salir`).
+- Rail lateral vertical en azul marino con indicador animado y tres opciones (`Tablero`, `Tarjetas archivadas`, `Sincronizar`).
 - Cabecera bento compuesta por el hero editorial (`Tablero del equipo siempre en flujo` con acento en `Instrument Serif` cursiva y botón CTA coral) y el panel lateral `Flujo actual` (total de activas, barra segmentada por columna, WIP, Hecho y Lead Time promedio).
 - Cinco columnas horizontales identificadas por un punto cromático por etapa, tarjetas con jerarquía clara, indicadores de clase de servicio (`urgente`, `fecha_fija`), motivos de bloqueo y acciones rápidas sin desbordamiento.
 - Tres modales mate accesibles (`role="dialog"`, `aria-modal="true"`) para suspender con motivo, editar título y consultar la línea de tiempo de movimientos ACID.
@@ -94,7 +94,7 @@ La fuente visual reside en `public/css/kanban.css` y `public/css/notificaciones.
 
 ## Components
 
-- **Barra de creación (`barra-creacion`):** campo de título (hasta 100 caracteres), selector de clase de servicio (`Estándar`, `Urgente`, `Fecha fija`), fecha opcional (`type="date"`) y botón `Crear tarjeta`.
+- **Barra de creación (`barra-creacion`):** campo de título (hasta 100 caracteres), selector de clase de servicio (`Estándar`, `Urgente`, `Fecha fija`), fecha límite (`type="date"`, visible solo en `Fecha fija`) y botón `Crear tarjeta`.
 - **Tarjetas:** cabecera con `#id` y clase de servicio, título en texto plano (`textContent`), bloque de motivo visible en `Suspendido`, Lead Time en `Hecho`, autoría (`creador` / `movidaPor`) y fila de acciones (`flex-wrap: wrap` para evitar desbordes) con mover, historial, editar y eliminar según estado.
 - **Modales:** `modal-suspender`, `modal-editar` y `modal-historial` (línea de tiempo ordenada cronológicamente desde `GET /api/tareas/{id}/movimientos`).
 - **Notificaciones (`notificaciones.css` / `notificaciones.js`):** avisos flotantes no intrusivos para confirmaciones, eventos de difusión y errores del servidor.

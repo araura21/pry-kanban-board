@@ -81,7 +81,7 @@ Dentro del sistema actual:
 
 - Registro, login, consulta de perfil (`/api/me`), renovación de token (`/api/refresh`) y logout con lista negra (`/api/logout`) mediante JWT, además de autorización del canal privado con Bearer token.
 - Tablero compartido con 5 columnas fijas y orden cronológico estable.
-- Crear tarjetas con título y clase de servicio (`estandar`, `urgente`, `fecha_fija`), editar título con control de versión optimista y eliminar en estados no iniciados (`creado` o `por_hacer`).
+- Crear tarjetas con título y clase de servicio (`estandar`, `urgente`, `fecha_fija`), editar título con control de versión optimista mientras no esté en `hecho` y eliminar en estados no iniciados (`creado` o `por_hacer`).
 - Flujo completo de transiciones: `creado → por_hacer`, `por_hacer → en_progreso`, `en_progreso → suspendido`, `suspendido → en_progreso` y `en_progreso → hecho`.
 - Actualización en vivo para todos los usuarios conectados (`TareaCreada`, `TareaActualizada`, `TareaMovida`, `TareaEliminada`).
 - Límite WIP configurable en `en_progreso` validado en servidor con bloqueo consultivo PostgreSQL y excepción para tarjetas `urgente`.
@@ -129,7 +129,7 @@ Estas políticas viven exclusivamente en el servidor (`TareaService`). El límit
 3. Solo se pueden eliminar tarjetas en `creado` o `por_hacer` (`TareaNoEliminableException`, HTTP 422). La comprobación y el borrado ocurren en transacción con `lockForUpdate()`.
 4. Las tarjetas en `suspendido` no cuentan para el límite WIP; solo cuenta `en_progreso`.
 5. Límite WIP inicial de `en_progreso`: `3` tarjetas (`KANBAN_LIMITE_WIP`). El conteo incluye todas las tarjetas en `en_progreso`, incluso las `urgente`. Si el conteo es mayor o igual al límite, se rechaza cualquier entrada no urgente (`LimiteWipAlcanzadoException`, HTTP 422).
-6. Clases de servicio: `estandar`, `urgente` (puede superar el límite WIP) y `fecha_fija` (etiqueta visual clasificatoria).
+6. Clases de servicio: `estandar`, `urgente` (puede superar el límite WIP) y `fecha_fija` (exige `fecha_limite` de hoy en adelante, hora de Ecuador; si falta o ya pasó se lanza `FechaLimiteInvalidaException`, HTTP 422). La tarjeta muestra la entrega y avisa si está atrasada. La fecha de creación la asigna siempre el sistema.
 7. `hecho` es final. Al cumplirse `KANBAN_ARCHIVAR_MINUTOS` (por defecto `2`) desde `finalizada_en`, el comando `tareas:archivar` (ejecutado cada 10 segundos por `scheduler`) marca `archivada = true` y emite `TareaEliminada`, conservando la fila y su historial en PostgreSQL.
 8. Dentro de cada columna, las tarjetas se ordenan por `created_at` ascendente e `id` como desempate, tanto al cargar como al recibir eventos. No existe reordenación manual.
 9. Cada transición válida inserta atómicamente un registro en `movimientos` dentro de la misma transacción ACID del movimiento.
@@ -152,6 +152,7 @@ Estas políticas viven exclusivamente en el servidor (`TareaService`). El límit
 | `clase_servicio` | string, default `estandar` | `2026_12_15_000002_agregar_campos_flujo_kanban_a_tareas` |
 | `motivo_bloqueo` | string(255), nullable | `2026_12_15_000002_agregar_campos_flujo_kanban_a_tareas` |
 | `finalizada_en` | timestamp, nullable | `2026_12_15_000002_agregar_campos_flujo_kanban_a_tareas` |
+| `fecha_limite` | date, nullable | `2026_12_15_000003_agregar_fecha_limite_a_tareas` |
 | `archivada` | boolean, default `false` | `2026_12_15_000002_agregar_campos_flujo_kanban_a_tareas` |
 
 **Tabla `movimientos` (`2026_12_15_000001_create_movimientos_table`):**
@@ -174,7 +175,7 @@ Estas políticas viven exclusivamente en el servidor (`TareaService`). El límit
 | `TareaMovida` | Una tarjeta cambia de columna (incluye bloquear, desbloquear y entregar) | `tarea` (contrato `datosTablero()`) |
 | `TareaEliminada` | Se elimina o se archiva una tarjeta | `tareaId` y `eliminadaPor` (`null` en archivado) |
 
-Los cuatro eventos implementan `ShouldBroadcastNow` y se difunden por el canal privado `tablero`. `Tarea::datosTablero()` expone exactamente 14 claves públicas: `id`, `titulo`, `estado`, `version`, `claseServicio`, `motivoBloqueo`, `creadorId`, `creador`, `movidaPor`, `creadaEn`, `comprometidaEn`, `finalizadaEn`, `actualizadaEn` y `leadTimeMinutos`. La carga inicial y los eventos comparten el mismo contrato y nunca incluyen correos, contraseñas ni tokens.
+Los cuatro eventos implementan `ShouldBroadcastNow` y se difunden por el canal privado `tablero`. `Tarea::datosTablero()` expone exactamente 15 claves públicas: `id`, `titulo`, `estado`, `version`, `claseServicio`, `fechaLimite`, `motivoBloqueo`, `creadorId`, `creador`, `movidaPor`, `creadaEn`, `comprometidaEn`, `finalizadaEn`, `actualizadaEn` y `leadTimeMinutos`. La carga inicial y los eventos comparten el mismo contrato y nunca incluyen correos, contraseñas ni tokens.
 
 El navegador aplica solo versiones más recientes de una tarjeta ya dibujada y no reinserta identificadores retirados por `TareaEliminada` durante esa sesión de carga. Una recarga consulta `GET /api/tareas` desde PostgreSQL. La vista usa `textContent` para evitar XSS y mantiene el orden cronológico tras cada evento.
 
@@ -193,6 +194,7 @@ El navegador aplica solo versiones más recientes de una tarjeta ya dibujada y n
 | `POST /api/logout` | `auth:api` | Invalidar el token JWT activo (lista negra) |
 | `POST /api/refresh` | `auth:api` | Renovar token JWT |
 | `GET /api/tareas` | `auth:api` | Listar todas las tarjetas activas (no archivadas) |
+| `GET /api/tareas/archivadas` | `auth:api` | Listar las tarjetas archivadas, desde la más reciente |
 | `GET /api/mis-tareas` | `auth:api` | Listar tarjetas activas creadas por el usuario del JWT |
 | `POST /api/tareas` | `auth:api` | Crear tarjeta en `creado` |
 | `PATCH /api/tareas/{tarea}` | `auth:api` | Editar título con control de versión optimista |
@@ -239,7 +241,7 @@ Los módulos 3, 4 y 5 conservaron la arquitectura en capas de los módulos 1 y 2
 
 ### 6.1 Módulo 3: `EN PROGRESO`, límite WIP y clases de servicio
 
-- **Datos:** `clase_servicio` (`estandar`, `urgente`, `fecha_fija`), por defecto `estandar`.
+- **Datos:** `clase_servicio` (`estandar`, `urgente`, `fecha_fija`), por defecto `estandar`, y `fecha_limite` (`date`, nullable), obligatoria solo en `fecha_fija`.
 - **Reglas:** `por_hacer → en_progreso` verifica `Tarea::where('estado', 'en_progreso')->where('archivada', false)->count() >= config('kanban.limite_wip')` salvo si `clase_servicio === 'urgente'`. Al superar el límite lanza `LimiteWipAlcanzadoException` (HTTP 422).
 - **Concurrencia:** `DB::select('select pg_advisory_xact_lock(?)', [self::BLOQUEO_WIP])` (clave `42001`) se toma antes del `lockForUpdate()` de la fila.
 - **Vista:** selector de clase al crear, indicador visual por clase y contador `n/3` en la cabecera de `En progreso`.
@@ -253,7 +255,8 @@ Los módulos 3, 4 y 5 conservaron la arquitectura en capas de los módulos 1 y 2
 ### 6.3 Módulo 5: `HECHO`, Lead Time, métricas y archivado con `scheduler`
 
 - **Datos:** `finalizada_en` (`datetime`, nullable) y `archivada` (`boolean`, default `false`). `datosTablero()` calcula `leadTimeMinutos` entre `comprometida_en` y `finalizada_en`, redondeado a dos decimales.
-- **Métricas visibles:** barra superior con WIP actual (`n/limite`), entregas visibles en `Hecho` y Lead Time promedio de las tarjetas entregadas en pantalla.
+- **Métricas visibles:** barra superior con WIP actual (`n/limite`), total de entregas y Lead Time promedio. Ambos incluyen las tarjetas archivadas, por lo que archivar no reduce el contador.
+- **Consulta de archivadas:** la vista `Tarjetas archivadas` usa `GET /api/tareas/archivadas` y es de solo lectura, con acceso al historial.
 - **Archivado programado:** `tareas:archivar` llama a `TareaService::archivar()`, que busca tarjetas en `hecho` no archivadas con `finalizada_en <= now()->subMinutes(config('kanban.archivar_minutos'))`, marca `archivada = true` dentro de transacción con bloqueo de fila y emite `TareaEliminada`. `routes/console.php` programa `Schedule::command('tareas:archivar')->everyTenSeconds();` y el contenedor `scheduler` ejecuta `php artisan schedule:work`.
 
 ## 7. Mejoras futuras
@@ -282,14 +285,14 @@ Los identificadores corresponden exactamente a [RequisitosTableroKanban_CuzcoMor
 | RF-11 | 2 | 4.6 | `TareaService::mover`, `VersionDesactualizadaException` (HTTP 409) |
 | RF-12 | 3 | 4.6 y 6.1 | `pg_advisory_xact_lock(42001)`, `LimiteWipAlcanzadoException` |
 | RF-13 | 3 | 6.1 | `clase_servicio`, selector de creación y estilos en `kanban.css` |
-| RF-14 | 3 | 6.1 | Excepción `urgente` en `TareaService::mover`; etiqueta visual `fecha_fija` |
+| RF-14 | 3 | 6.1 | Excepción `urgente` en `TareaService::mover`; `fecha_limite` obligatoria en `fecha_fija` |
 | RF-15 | 1 y 3 | 6.1 | Contadores por columna y relación `n/limite` en `En progreso` |
 | RF-16 | 4 | 6.2 | `MotivoBloqueoRequeridoException`, modal de suspensión |
 | RF-17 | 4 | 6.2 | `TareaMovida`, tarjeta suspendida y motivo visible en `tablero.js` |
 | RF-18 | 4 | 6.2 | Reanudación `suspendido → en_progreso` y limpieza de `motivo_bloqueo` |
 | RF-19 | 4 | 4.2 y 6.2 | Conteo WIP exclusivo de `estado = 'en_progreso'` no archivadas |
 | RF-20 | 5 | 6.3 | `finalizada_en`, `leadTimeMinutos`, barra de métricas, `tareas:archivar`, `scheduler` |
-| RF-21 | 5 | 4.2 y 4.4 | `TareaService::editar`, `PATCH /api/tareas/{tarea}`, `TareaActualizada` |
+| RF-21 | 5 | 4.2 y 4.4 | `TareaService::editar`, `TareaNoEditableException`, `PATCH /api/tareas/{tarea}`, `TareaActualizada` |
 | RF-22 | 2 y 5 | 4.3 y 4.6 | Modelo `Movimiento`, tabla `movimientos`, `GET /api/tareas/{tarea}/movimientos` |
 | RF-23 | 5 | 4.5 | `TareaService::listarPorUsuario`, `GET /api/mis-tareas`, filtro `Todas / Mis tarjetas` |
 
@@ -320,7 +323,7 @@ Los identificadores corresponden exactamente a [RequisitosTableroKanban_CuzcoMor
 
 ### 8.2 Condiciones de aceptación
 
-Las pruebas automáticas se ejecutan sobre la base separada `kanban_testing` con `composer test -- --compact tests/Feature/TableroTest.php` (**39 pruebas aprobadas, 298 comprobaciones**). Verifican autenticación JWT, renovación e invalidación de token, autorización de canal privado, contrato `datosTablero()`, transiciones válidas e inválidas, conflictos de versión (`409`), límite WIP y excepción `urgente`, suspensión con motivo, edición optimista, historial ACID (`movimientos`), `mis-tareas`, archivado automático, logs dedicados y fallos simulados de difusión.
+Las pruebas automáticas se ejecutan sobre la base separada `kanban_testing` con `composer test -- --compact tests/Feature/TableroTest.php` (**41 pruebas aprobadas, 316 comprobaciones**). Verifican autenticación JWT, renovación e invalidación de token, autorización de canal privado, contrato `datosTablero()`, transiciones válidas e inválidas, conflictos de versión (`409`), límite WIP y excepción `urgente`, suspensión con motivo, edición optimista, historial ACID (`movimientos`), `mis-tareas`, archivado automático, logs dedicados y fallos simulados de difusión.
 
 Para `RNF-01` (< 5 s), `RNF-02` (< 7 s con 200 tarjetas) y `RNF-03` (>= 10 usuarios simultáneos) siguen pendientes pruebas formales de carga con registro de hardware y red; esos objetivos no se declaran medidos únicamente por el funcionamiento en desarrollo.
 

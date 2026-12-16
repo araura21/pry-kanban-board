@@ -9,6 +9,7 @@ use App\Events\TareaMovida;
 use App\Exceptions\ClaseServicioInvalidaException;
 use App\Exceptions\ColumnaInexistenteException;
 use App\Exceptions\CredencialesInvalidasException;
+use App\Exceptions\FechaLimiteInvalidaException;
 use App\Exceptions\LimiteWipAlcanzadoException;
 use App\Exceptions\MotivoBloqueoRequeridoException;
 use App\Exceptions\ReglaTableroException;
@@ -39,6 +40,7 @@ class TableroTest extends TestCase
     {
         $this->getJson('/api/me')->assertUnauthorized();
         $this->getJson('/api/tareas')->assertUnauthorized();
+        $this->getJson('/api/tareas/archivadas')->assertUnauthorized();
         $this->getJson('/api/mis-tareas')->assertUnauthorized();
         $this->postJson('/api/tareas', ['titulo' => 'Prueba'])->assertUnauthorized();
         $this->patchJson('/api/tareas/1', ['titulo' => 'Editada', 'version' => 1])->assertUnauthorized();
@@ -139,7 +141,7 @@ class TableroTest extends TestCase
         $tareas = $this->actingAs($lector, 'api')->getJson('/api/tareas')->assertOk()->json('tareas');
         $this->assertSame([$primera->id, $segunda->id], array_column($tareas, 'id'));
         $this->assertSame([
-            'id', 'titulo', 'estado', 'version', 'claseServicio', 'motivoBloqueo',
+            'id', 'titulo', 'estado', 'version', 'claseServicio', 'fechaLimite', 'motivoBloqueo',
             'creadorId', 'creador', 'movidaPor', 'creadaEn', 'comprometidaEn',
             'finalizadaEn', 'actualizadaEn', 'leadTimeMinutos',
         ], array_keys($tareas[0]));
@@ -165,67 +167,58 @@ class TableroTest extends TestCase
         });
     }
 
-    public function test_crear_guarda_y_difunde_la_fecha_manual_en_utc(): void
+    public function test_la_fecha_de_creacion_la_pone_siempre_el_sistema(): void
     {
         Event::fake([TareaCreada::class]);
         $this->travelTo(Carbon::parse('2026-11-23T15:00:00Z'));
-        $usuario = User::factory()->create();
-
-        $respuesta = $this->actingAs($usuario, 'api')->postJson('/api/tareas', [
-            'titulo' => 'Con fecha manual',
-            'creadaEn' => '2026-11-01T09:30:00-05:00',
-        ])->assertCreated()
-            ->assertJsonPath('tarea.creadaEn', '2026-11-01T14:30:00.000000Z')
-            ->assertJsonPath('tarea.actualizadaEn', '2026-11-23T15:00:00.000000Z');
-
-        $this->assertDatabaseHas('tareas', [
-            'id' => $respuesta->json('tarea.id'),
-            'created_at' => '2026-11-01 14:30:00',
-            'updated_at' => '2026-11-23 15:00:00',
-        ]);
-        Event::assertDispatched(TareaCreada::class, fn ($evento) => $evento->tarea['creadaEn'] === '2026-11-01T14:30:00.000000Z');
+        $this->actingAs(User::factory()->create(), 'api')
+            ->postJson('/api/tareas', ['titulo' => 'Fecha actual', 'creadaEn' => '2026-11-01'])
+            ->assertCreated()->assertJsonPath('tarea.creadaEn', '2026-11-23T15:00:00.000000Z')
+            ->assertJsonPath('tarea.fechaLimite', null);
     }
 
-    public function test_servicio_acepta_una_fecha_manual_sin_hora(): void
+    public function test_fecha_fija_guarda_una_fecha_limite_desde_hoy_en_ecuador(): void
     {
         Event::fake([TareaCreada::class]);
-        $usuario = User::factory()->create();
-
-        $resultado = app(TareaService::class)->crear($usuario->id, 'Solo fecha', '2026-11-01');
-
-        $this->assertSame('2026-11-01T00:00:00.000000Z', $resultado['tarea']['creadaEn']);
-        $this->assertDatabaseHas('tareas', ['id' => $resultado['tarea']['id'], 'created_at' => '2026-11-01 00:00:00']);
-        Event::assertDispatched(TareaCreada::class);
-    }
-
-    public function test_crear_sin_fecha_manual_usa_la_fecha_actual(): void
-    {
-        Event::fake([TareaCreada::class]);
-        $this->travelTo(Carbon::parse('2026-11-23T15:00:00Z'));
+        // En UTC ya es 24, pero en Ecuador todavía es 23.
+        $this->travelTo(Carbon::parse('2026-11-24T02:00:00Z'));
         $this->actingAs(User::factory()->create(), 'api');
-
-        foreach ([[], ['creadaEn' => null], ['creadaEn' => '']] as $datos) {
-            $respuesta = $this->postJson('/api/tareas', ['titulo' => 'Fecha actual', ...$datos])
-                ->assertCreated()->assertJsonPath('tarea.creadaEn', '2026-11-23T15:00:00.000000Z');
-            $this->assertDatabaseHas('tareas', ['id' => $respuesta->json('tarea.id'), 'created_at' => '2026-11-23 15:00:00']);
+        foreach (['2026-11-23', '2026-12-20'] as $fecha) {
+            $this->postJson('/api/tareas', ['titulo' => 'Con entrega', 'claseServicio' => 'fecha_fija', 'fechaLimite' => $fecha])
+                ->assertCreated()->assertJsonPath('tarea.fechaLimite', $fecha);
+            $this->assertDatabaseHas('tareas', ['fecha_limite' => $fecha]);
         }
-        Event::assertDispatchedTimes(TareaCreada::class, 3);
+        Event::assertDispatched(TareaCreada::class, fn ($evento) => $evento->tarea['fechaLimite'] === '2026-12-20');
     }
 
-    public function test_crear_rechaza_fechas_invalidas_con_422_sin_guardar_ni_difundir(): void
+    public function test_fecha_fija_rechaza_una_fecha_limite_ausente_pasada_o_invalida(): void
     {
         Event::fake([TareaCreada::class]);
+        $this->travelTo(Carbon::parse('2026-11-23T15:00:00Z'));
         $this->actingAs(User::factory()->create(), 'api');
-
-        foreach (['no-es-fecha', '2026-02-30', 'tomorrow', ['2026-11-01'], 123] as $fecha) {
-            $this->postJson('/api/tareas', ['titulo' => 'Fecha inválida', 'creadaEn' => $fecha])
-                ->assertUnprocessable()->assertJsonValidationErrors('creadaEn');
+        $datos = ['titulo' => 'Con entrega', 'claseServicio' => 'fecha_fija'];
+        foreach ([[], ['fechaLimite' => null], ['fechaLimite' => '2026-11-22']] as $fecha) {
+            $this->postJson('/api/tareas', [...$datos, ...$fecha])->assertUnprocessable()
+                ->assertJsonPath('error', 'Las tareas de Fecha fija necesitan una fecha límite de hoy en adelante.');
+        }
+        foreach (['no-es-fecha', '2027-02-30', 'tomorrow', ['2026-12-01'], 123] as $fecha) {
+            $this->postJson('/api/tareas', [...$datos, 'fechaLimite' => $fecha])
+                ->assertUnprocessable()->assertJsonValidationErrors('fechaLimite');
         }
         $this->assertDatabaseCount('tareas', 0);
         Event::assertNotDispatched(TareaCreada::class);
     }
 
-    public function test_mover_conserva_la_fecha_de_creacion_manual(): void
+    public function test_las_demas_clases_ignoran_la_fecha_limite(): void
+    {
+        $this->actingAs(User::factory()->create(), 'api');
+        foreach (['estandar', 'urgente'] as $clase) {
+            $this->postJson('/api/tareas', ['titulo' => 'Sin entrega', 'claseServicio' => $clase, 'fechaLimite' => '2099-01-01'])
+                ->assertCreated()->assertJsonPath('tarea.fechaLimite', null);
+        }
+    }
+
+    public function test_mover_conserva_la_fecha_de_creacion(): void
     {
         Event::fake([TareaMovida::class]);
         $tarea = Tarea::factory()->create(['created_at' => '2026-11-01 09:30:00']);
@@ -434,7 +427,8 @@ class TableroTest extends TestCase
 
         $casos = [
             [TituloInvalidoException::class, 422, fn () => $servicio->crear($usuario->id, '   ')],
-            [ClaseServicioInvalidaException::class, 422, fn () => $servicio->crear($usuario->id, 'Valida', null, 'vip')],
+            [ClaseServicioInvalidaException::class, 422, fn () => $servicio->crear($usuario->id, 'Valida', 'vip')],
+            [FechaLimiteInvalidaException::class, 422, fn () => $servicio->crear($usuario->id, 'Valida', 'fecha_fija')],
             [UsuarioNoEncontradoException::class, 422, fn () => $servicio->crear(999999, 'Valida')],
             [ColumnaInexistenteException::class, 422, fn () => $servicio->mover($tarea->id, 'inventada', $usuario->id, 1)],
             [TareaNoEncontradaException::class, 404, fn () => $servicio->mover(999999, 'por_hacer', $usuario->id, 1)],
@@ -550,7 +544,7 @@ class TableroTest extends TestCase
         // Con WIP=2 lleno, una tarea fecha_fija es rechazada con LimiteWipAlcanzadoException (422).
         $this->patchJson("/api/tareas/{$t3->id}/mover", ['estado' => 'en_progreso', 'version' => 2])
             ->assertUnprocessable()
-            ->assertJsonPath('error', 'Capacidad máxima alcanzada (límite WIP: 2).');
+            ->assertJsonPath('error', 'En progreso ya tiene el máximo de tareas (2). Termina o suspende una antes de pasar otra.');
 
         // Una tarea urgente sí puede superar el límite WIP.
         $this->patchJson("/api/tareas/{$tUrgente->id}/mover", ['estado' => 'en_progreso', 'version' => 2])
@@ -628,6 +622,22 @@ class TableroTest extends TestCase
         $this->assertSame('Corregido', $tarea->fresh()->titulo);
     }
 
+    public function test_solo_se_puede_editar_una_tarea_que_no_esta_terminada(): void
+    {
+        Event::fake([TareaActualizada::class]);
+        $this->actingAs(User::factory()->create(), 'api');
+        foreach (['creado', 'por_hacer', 'en_progreso', 'suspendido'] as $estado) {
+            $tarea = Tarea::factory()->create(['estado' => $estado]);
+            $this->patchJson("/api/tareas/{$tarea->id}", ['titulo' => 'Corregido', 'version' => 1])->assertOk();
+        }
+        $terminada = Tarea::factory()->create(['estado' => 'hecho', 'titulo' => 'Entregada']);
+        $this->patchJson("/api/tareas/{$terminada->id}", ['titulo' => 'Otro', 'version' => 1])
+            ->assertUnprocessable()->assertJsonPath('error', 'No puedes editar una tarea terminada.');
+        $this->assertSame('Entregada', $terminada->fresh()->titulo);
+        $this->assertSame(1, $terminada->fresh()->version);
+        Event::assertDispatchedTimes(TareaActualizada::class, 4);
+    }
+
     public function test_mis_tareas_devuelve_solo_las_tarjetas_del_usuario_del_token(): void
     {
         $ana = User::factory()->create(['name' => 'Ana']);
@@ -698,6 +708,25 @@ class TableroTest extends TestCase
             ->assertJsonPath('tareas.0.id', $reciente->id);
 
         Event::assertDispatchedTimes(TareaEliminada::class, 1);
+    }
+
+    public function test_archivadas_lista_solo_las_archivadas_desde_la_mas_reciente(): void
+    {
+        $this->actingAs(User::factory()->create(), 'api');
+        Tarea::factory()->create(['estado' => 'hecho', 'finalizada_en' => now()]);
+        [$antigua, $reciente] = [
+            Tarea::factory()->create(['estado' => 'hecho', 'comprometida_en' => now()->subHours(3), 'finalizada_en' => now()->subHours(2)]),
+            Tarea::factory()->create(['estado' => 'hecho', 'comprometida_en' => now()->subHours(2), 'finalizada_en' => now()->subHour()]),
+        ];
+        foreach ([$antigua, $reciente] as $tarea) {
+            $tarea->archivada = true;
+            $tarea->save();
+        }
+
+        $tareas = $this->getJson('/api/tareas/archivadas')->assertOk()->json('tareas');
+        $this->assertSame([$reciente->id, $antigua->id], array_column($tareas, 'id'));
+        $this->assertEquals(60, $tareas[0]['leadTimeMinutos']);
+        $this->getJson("/api/tareas/{$reciente->id}/movimientos")->assertOk();
     }
 
     /**
