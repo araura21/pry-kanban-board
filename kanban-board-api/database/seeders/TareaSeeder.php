@@ -5,6 +5,7 @@ namespace Database\Seeders;
 use App\Models\Movimiento;
 use App\Models\Tarea;
 use App\Models\User;
+use App\Services\TareaService;
 use Illuminate\Database\Seeder;
 
 class TareaSeeder extends Seeder
@@ -33,6 +34,7 @@ class TareaSeeder extends Seeder
                 'titulo' => 'Revisar diseño responsive del tablero',
                 'creador' => $luis,
                 'clase' => 'fecha_fija',
+                'fecha_limite' => now(TareaService::ZONA_HORARIA)->addDays(5)->toDateString(),
                 'estado' => 'creado',
                 'pasos' => [],
             ],
@@ -64,6 +66,7 @@ class TareaSeeder extends Seeder
                 'user_id' => $datos['creador']->id,
                 'titulo' => $datos['titulo'],
                 'clase_servicio' => $datos['clase'],
+                'fecha_limite' => $datos['fecha_limite'] ?? null,
             ]);
 
             if ($datos['pasos'] !== []) {

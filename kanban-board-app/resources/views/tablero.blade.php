@@ -19,29 +19,15 @@
                     <rect x="16" y="4.5" width="4.5" height="13" rx="1.4"/>
                 </svg>
             </button>
-            <button class="rail-item" type="button" data-nav="nueva" aria-label="Crear nueva tarea" data-tooltip="Nueva tarea">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
-                    <path d="M12 5v14M5 12h14"/>
-                </svg>
-            </button>
-            <button class="rail-item" type="button" data-nav="metricas" aria-label="Pulso del flujo" data-tooltip="Pulso">
+            <button class="rail-item" type="button" data-nav="archivadas" aria-label="Ver tarjetas archivadas" data-tooltip="Tarjetas archivadas">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M4 18h16M7 14v-3M12 14V7M17 14v-5"/>
+                    <path d="M3.5 5h17v4h-17zM5 9v9.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/>
                 </svg>
             </button>
             <button class="rail-item" type="button" data-nav="recargar" aria-label="Sincronizar tablero" data-tooltip="Sincronizar">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M20.5 12a8.5 8.5 0 1 1-2.5-6"/>
                     <path d="M20.5 4v5.5H15"/>
-                </svg>
-            </button>
-        </div>
-
-        <div class="rail-pie">
-            <button class="rail-item rail-salir" type="button" data-nav="salir" aria-label="Cerrar sesión" data-tooltip="Salir">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M9 20H5.5A1.5 1.5 0 0 1 4 18.5v-13A1.5 1.5 0 0 1 5.5 4H9"/>
-                    <path d="M15.5 16l4-4-4-4M19.5 12H9"/>
                 </svg>
             </button>
         </div>
@@ -58,7 +44,7 @@
                         </p>
                     </div>
                     <h1>Tablero del equipo <em class="acento-serif">siempre en flujo</em></h1>
-                    <p class="hero-subtitulo">De la idea al compromiso y la entrega. Límite WIP, historial auditable y sincronización en vivo.</p>
+                    <p class="hero-subtitulo">Organiza las tareas del equipo y mira los cambios en vivo.</p>
                 </div>
                 <div class="hero-accion-wrap">
                     <button class="boton-coral" type="button" id="ir-nueva-tarea">
@@ -84,7 +70,7 @@
                 <div class="pulso-desglose pulso-desglose-3">
                     <div class="pulso-celda" id="celda-wip">
                         <span class="pulso-valor" id="metrica-wip">0/{{ $limiteWip }}</span>
-                        <span class="pulso-nombre">WIP</span>
+                        <span class="pulso-nombre">En progreso</span>
                     </div>
                     <div class="pulso-celda">
                         <span class="pulso-valor" id="metrica-hecho">00</span>
@@ -92,13 +78,13 @@
                     </div>
                     <div class="pulso-celda">
                         <span class="pulso-valor" id="metrica-leadtime">—</span>
-                        <span class="pulso-nombre">Lead Time</span>
+                        <span class="pulso-nombre">Tiempo de entrega</span>
                     </div>
                 </div>
             </aside>
         </section>
 
-        <form id="crear-tarea" class="barra-creacion" aria-label="Crear nueva tarjeta">
+        <form id="crear-tarea" data-vista="tablero" class="barra-creacion" aria-label="Crear nueva tarjeta">
             <div class="creacion-campo-principal">
                 <span class="creacion-icono" aria-hidden="true">
                     <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -117,9 +103,9 @@
                     @endforeach
                 </select>
             </div>
-            <div class="creacion-fecha-wrap">
-                <label for="creada-en" class="sr-only">Fecha de creación opcional</label>
-                <input id="creada-en" name="creadaEn" type="date" title="Fecha de creación opcional (si la dejas vacía se usa hoy)">
+            <div class="creacion-fecha-wrap" id="campo-fecha-limite" hidden>
+                <label for="fecha-limite">Fecha límite</label>
+                <input id="fecha-limite" name="fechaLimite" type="date">
             </div>
             <button class="boton-crear" type="submit">
                 <span>Crear tarjeta</span>
@@ -131,16 +117,16 @@
 
         <noscript><p class="mensaje error">Activa JavaScript para ver y usar el tablero.</p></noscript>
 
-        <div class="barra-guia">
+        <div class="barra-guia" data-vista="tablero">
             <p class="politica" id="ayuda-arrastre">
-                Arrastra tarjetas entre columnas permitidas o usa las acciones rápidas. Límite WIP en <strong>En progreso</strong>: {{ $limiteWip }} (salvo <strong>Urgente</strong>).
+                Arrastra tarjetas entre columnas permitidas o usa las acciones rápidas. Máximo {{ $limiteWip }} en <strong>En progreso</strong>, salvo las <strong>urgentes</strong>.
             </p>
             <div class="controles-tablero-der">
                 <div class="filtro-vista" role="group" aria-label="Filtrar tarjetas">
                     <button type="button" class="filtro-btn activo" data-filtro="todas">Todas</button>
                     <button type="button" class="filtro-btn" data-filtro="mias">Mis tarjetas</button>
                 </div>
-                <div class="controles-scroll" aria-label="Desplazar columnas">
+                <div class="controles-scroll" id="controles-scroll" hidden aria-label="Desplazar columnas">
                     <button type="button" class="boton-scroll" id="scroll-izq" aria-label="Desplazar columnas a la izquierda">
                         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 5l-5 5 5 5"/></svg>
                     </button>
@@ -151,7 +137,7 @@
             </div>
         </div>
 
-        <section class="tablero" id="tablero-scroll" aria-label="Columnas del tablero" tabindex="0">
+        <section class="tablero" id="tablero-scroll" data-vista="tablero" aria-label="Columnas del tablero" tabindex="0">
             @foreach ($columnas as $estado => $nombre)
                 <section class="columna" data-estado="{{ $estado }}" aria-labelledby="columna-{{ $estado }}">
                     <header class="columna-cabecera">
@@ -166,7 +152,14 @@
             @endforeach
         </section>
 
-        <p class="pie-tablero">Orden cronológico por fecha de creación · Las tareas en Hecho se archivan automáticamente tras el tiempo configurado.</p>
+        <p class="pie-tablero" data-vista="tablero">Orden cronológico por fecha de creación · Las tareas en Hecho pasan solas a Tarjetas archivadas después de un tiempo.</p>
+
+        <section class="archivadas" data-vista="archivadas" aria-labelledby="titulo-archivadas" hidden>
+            <h2 id="titulo-archivadas" tabindex="-1">Tarjetas archivadas <span class="cantidad" id="cantidad-archivadas">0</span></h2>
+            <p class="texto-suave">Tareas terminadas que ya salieron del tablero. Solo se pueden consultar.</p>
+            <ul class="lista-archivadas" id="lista-archivadas"></ul>
+            <nav class="paginacion" id="paginacion-archivadas" aria-label="Páginas de tarjetas archivadas" hidden></nav>
+        </section>
     </main>
 </div>
 
@@ -225,6 +218,7 @@
         'columnas' => $columnas,
         'transiciones' => $transiciones,
         'eliminables' => $eliminables,
+        'editables' => $editables,
         'clasesServicio' => $clasesServicio,
         'limiteWip' => $limiteWip,
         'key' => config('broadcasting.connections.reverb.key'),

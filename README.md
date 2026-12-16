@@ -97,7 +97,7 @@ docker compose exec db psql -U kanban -d postgres -c "CREATE DATABASE kanban_tes
 docker compose exec app composer test -- --compact tests/Feature/TableroTest.php
 ```
 
-Si la base de pruebas ya existe, omite su creación. La suite utiliza `kanban_testing`, separada de la base de la aplicación. Resultado verificado: **39 pruebas aprobadas (298 comprobaciones)**.
+Si la base de pruebas ya existe, omite su creación. La suite utiliza `kanban_testing`, separada de la base de la aplicación. Resultado verificado: **41 pruebas aprobadas (316 comprobaciones)**.
 
 ## Documentos
 

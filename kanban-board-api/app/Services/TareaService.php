@@ -8,8 +8,10 @@ use App\Events\TareaEliminada;
 use App\Events\TareaMovida;
 use App\Exceptions\ClaseServicioInvalidaException;
 use App\Exceptions\ColumnaInexistenteException;
+use App\Exceptions\FechaLimiteInvalidaException;
 use App\Exceptions\LimiteWipAlcanzadoException;
 use App\Exceptions\MotivoBloqueoRequeridoException;
+use App\Exceptions\TareaNoEditableException;
 use App\Exceptions\TareaNoEliminableException;
 use App\Exceptions\TareaNoEncontradaException;
 use App\Exceptions\TituloInvalidoException;
@@ -22,7 +24,6 @@ use App\Models\User;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Validator;
 use Throwable;
 
 class TareaService
@@ -49,7 +50,12 @@ class TareaService
         'fecha_fija' => 'Fecha fija',
     ];
 
+    /** Zona con la que se decide qué día es hoy. La base guarda las horas en UTC. */
+    public const ZONA_HORARIA = 'America/Guayaquil';
+
     public const ELIMINABLES = ['creado', 'por_hacer'];
+
+    public const EDITABLES = ['creado', 'por_hacer', 'en_progreso', 'suspendido'];
 
     public const BLOQUEO_WIP = 42001;
 
@@ -62,6 +68,22 @@ class TareaService
             ->where('archivada', false)
             ->orderBy('created_at')
             ->orderBy('id')
+            ->get()
+            ->map->datosTablero()
+            ->all();
+    }
+
+    /**
+     * Tareas terminadas que ya salieron del tablero, de la más reciente a la más antigua.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function listarArchivadas(): array
+    {
+        return Tarea::with(['creador', 'movidaPor'])
+            ->where('archivada', true)
+            ->orderByDesc('finalizada_en')
+            ->orderByDesc('id')
             ->get()
             ->map->datosTablero()
             ->all();
@@ -82,7 +104,7 @@ class TareaService
             ->all();
     }
 
-    public function crear(int $usuarioId, string $titulo, ?string $creadaEn = null, string $claseServicio = 'estandar'): array
+    public function crear(int $usuarioId, string $titulo, string $claseServicio = 'estandar', ?string $fechaLimite = null): array
     {
         $titulo = trim($titulo);
         if ($titulo === '' || mb_strlen($titulo) > 100) {
@@ -102,16 +124,24 @@ class TareaService
 
             throw new ClaseServicioInvalidaException;
         }
+        // La fecha límite solo tiene sentido en Fecha fija; en las demás clases se ignora.
+        $fechaLimite = $claseServicio === 'fecha_fija' ? $fechaLimite : null;
+        if ($claseServicio === 'fecha_fija' && ! $this->esFechaLimiteValida($fechaLimite)) {
+            Log::channel('tablero')->warning('Creación rechazada', [
+                'usuario' => $usuarioId,
+                'fecha_limite' => $fechaLimite,
+                'motivo' => 'Fecha límite inválida',
+            ]);
+
+            throw new FechaLimiteInvalidaException;
+        }
         $this->exigirUsuario($usuarioId);
-        Validator::make(['creadaEn' => $creadaEn], ['creadaEn' => ['nullable', 'date']])->validate();
         $tarea = new Tarea([
             'user_id' => $usuarioId,
             'titulo' => $titulo,
             'clase_servicio' => $claseServicio,
+            'fecha_limite' => $fechaLimite,
         ]);
-        if ($creadaEn !== null) {
-            $tarea->created_at = Carbon::parse($creadaEn)->utc();
-        }
         $tarea->save();
         Log::channel('tablero')->info('Tarea creada', [
             'tarea' => $tarea->id,
@@ -149,6 +179,16 @@ class TareaService
                 ]);
 
                 throw new TareaNoEncontradaException;
+            }
+            if (! in_array($tarea->estado, self::EDITABLES, true)) {
+                Log::channel('tablero')->warning('Edición rechazada', [
+                    'tarea' => $tarea->id,
+                    'usuario' => $usuarioId,
+                    'estado' => $tarea->estado,
+                    'motivo' => 'Estado no editable',
+                ]);
+
+                throw new TareaNoEditableException;
             }
             if ($tarea->version !== $version) {
                 Log::channel('tablero')->warning('Edición rechazada', [
@@ -424,6 +464,13 @@ class TareaService
 
             throw new TransicionNoPermitidaException;
         }
+    }
+
+    private function esFechaLimiteValida(?string $fecha): bool
+    {
+        return $fecha !== null
+            && Carbon::canBeCreatedFromFormat($fecha, 'Y-m-d')
+            && $fecha >= now(self::ZONA_HORARIA)->toDateString();
     }
 
     private function exigirUsuario(int $usuarioId): void

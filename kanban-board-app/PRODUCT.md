@@ -10,7 +10,7 @@ El alcance implementado cubre los **módulos 1 a 5** completos:
 
 - Autenticación stateless con JWT (`/api/registro`, `/api/login`, `/api/me`, `/api/refresh`, `/api/logout`) y canal privado WebSocket autorizado con Bearer token.
 - Tablero compartido con cinco columnas (`Creado`, `Por hacer`, `En progreso`, `Suspendido`, `Hecho`) y orden cronológico estable.
-- Creación con clase de servicio (`estandar`, `urgente`, `fecha_fija`) y fecha opcional; edición de título con control optimista de versión (`409`); eliminación en estados no iniciados.
+- Creación con clase de servicio (`estandar`, `urgente`, `fecha_fija`) y fecha límite obligatoria en `fecha_fija`; edición de título con control optimista de versión (`409`); eliminación en estados no iniciados.
 - Flujo completo con arrastrar y soltar o acciones rápidas, límite WIP configurable en `En progreso` (con excepción `urgente`), suspensión con motivo obligatorio, entrega con cálculo de Lead Time y archivado automático cada 10 segundos.
 - Panel de métricas en vivo (`Flujo actual`: activas, WIP, Hecho y Lead Time promedio), modal de historial ACID de movimientos por tarjeta y filtro `Todas / Mis tarjetas`.
 

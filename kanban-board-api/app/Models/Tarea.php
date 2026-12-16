@@ -11,7 +11,7 @@ class Tarea extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['user_id', 'titulo', 'clase_servicio'];
+    protected $fillable = ['user_id', 'titulo', 'clase_servicio', 'fecha_limite'];
 
     protected $attributes = [
         'estado' => 'creado',
@@ -24,6 +24,7 @@ class Tarea extends Model
     {
         return [
             'version' => 'integer',
+            'fecha_limite' => 'date',
             'comprometida_en' => 'datetime',
             'finalizada_en' => 'datetime',
             'archivada' => 'boolean',
@@ -59,6 +60,7 @@ class Tarea extends Model
             'estado' => $this->estado,
             'version' => $this->version,
             'claseServicio' => $this->clase_servicio ?? 'estandar',
+            'fechaLimite' => $this->fecha_limite?->toDateString(),
             'motivoBloqueo' => $this->motivo_bloqueo,
             'creadorId' => $this->user_id,
             'creador' => $this->creador->name,

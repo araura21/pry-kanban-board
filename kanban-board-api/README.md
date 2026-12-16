@@ -6,7 +6,7 @@ Backend del tablero Kanban compartido construido con Laravel 13, PHP 8.4, Postgr
 
 - Registro, inicio de sesión, consulta de perfil (`/api/me`), renovación de token (`/api/refresh`) y cierre de sesión con lista negra (`/api/logout`) mediante JWT; todas las rutas de datos y `/api/broadcasting/auth` exigen `Authorization: Bearer <token>`.
 - Tablero compartido con cinco columnas (`creado`, `por_hacer`, `en_progreso`, `suspendido`, `hecho`) y filtro de tarjetas propias (`/api/mis-tareas`).
-- Crear tarjetas con título (1–100 caracteres), clase de servicio (`estandar`, `urgente`, `fecha_fija`) y fecha opcional; editar título con control optimista de versión (`409`); eliminar en `creado` o `por_hacer`.
+- Crear tarjetas con título (1–100 caracteres), clase de servicio (`estandar`, `urgente`, `fecha_fija`) y fecha límite obligatoria en `fecha_fija`; editar título con control optimista de versión (`409`); eliminar en `creado` o `por_hacer`.
 - Flujo completo de transiciones: `creado → por_hacer` (`comprometida_en`), `por_hacer → en_progreso` (límite WIP con `pg_advisory_xact_lock(42001)` y excepción `urgente`), `en_progreso → suspendido` (motivo obligatorio 1–255 caracteres), `suspendido → en_progreso` (limpia motivo) y `en_progreso → hecho` (`finalizada_en` y cálculo de `leadTimeMinutos`).
 - Historial ACID de movimientos en la tabla `movimientos`, consultable por tarjeta en `GET /api/tareas/{tarea}/movimientos`.
 - Tiempo real con `TareaCreada`, `TareaActualizada`, `TareaMovida` y `TareaEliminada` sobre `private-tablero`.
@@ -96,7 +96,7 @@ docker compose exec db psql -U kanban -d postgres -c "CREATE DATABASE kanban_tes
 docker compose exec app composer test -- --compact tests/Feature/TableroTest.php
 ```
 
-Resultado verificado (15/12/2026): **39 pruebas aprobadas, 298 comprobaciones**. Esto cubre los módulos 1 a 5 en entorno automatizado; siguen pendientes las mediciones formales de carga y compatibilidad indicadas en la guía de implementación.
+Resultado verificado (15/12/2026): **41 pruebas aprobadas, 316 comprobaciones**. Esto cubre los módulos 1 a 5 en entorno automatizado; siguen pendientes las mediciones formales de carga y compatibilidad indicadas en la guía de implementación.
 
 ## Archivos para estudiar
 
@@ -116,7 +116,7 @@ Resultado verificado (15/12/2026): **39 pruebas aprobadas, 298 comprobaciones**.
 | `../kanban-board-app/resources/views/*` | Páginas Blade y modales |
 | `../kanban-board-app/public/js/*` | `sesion.js`, `acceso.js`, `conexion.js`, `notificaciones.js`, `tablero.js` |
 | `../kanban-board-app/public/css/*` | `kanban.css` y `notificaciones.css` |
-| `tests/Feature/TableroTest.php` | Suite completa de 39 pruebas de integración |
+| `tests/Feature/TableroTest.php` | Suite completa de 41 pruebas de integración |
 
 Docker monta las vistas de `../kanban-board-app/resources` en `/var/www/html/resources` y sus recursos estáticos en `/var/www/html/public`.
 
