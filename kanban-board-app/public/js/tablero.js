@@ -204,7 +204,7 @@ function dibujarArchivadas() {
         if (typeof tarea.leadTimeMinutos === 'number') {
             datos.append(textoElemento('p', 'tarjeta-leadtime', 'Tiempo de entrega: ' + formatoDuracion(tarea.leadTimeMinutos)));
         }
-        fila.append(datos, crearBotonHistorial(tarea));
+        fila.append(datos);
         contenedor.append(fila);
     }
 }
@@ -328,8 +328,6 @@ function dibujarTablero() {
                 izqAcc.append(boton);
             }
 
-            derAcc.append(crearBotonHistorial(tarea));
-
             if (config.editables.includes(tarea.estado)) {
                 const btnEditar = document.createElement('button');
                 btnEditar.className = 'accion-icono';
@@ -356,8 +354,10 @@ function dibujarTablero() {
                 derAcc.append(boton);
             }
 
-            acciones.append(izqAcc, derAcc);
-            tarjeta.append(acciones);
+            if (izqAcc.childElementCount || derAcc.childElementCount) {
+                acciones.append(izqAcc, derAcc);
+                tarjeta.append(acciones);
+            }
             contenedor.append(tarjeta);
         }
 
